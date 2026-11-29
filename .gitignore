@@ -10,6 +10,10 @@ ws/build/
 ws/install/
 ws/log/
 
+# 独立实机工程构建产物
+real/build/
+real/build-*/
+
 # Python
 __pycache__/
 *.py[cod]

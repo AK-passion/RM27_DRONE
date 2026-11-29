@@ -12,4 +12,4 @@ cam0:
   distortion_model: radtan
   intrinsics: [310.7887, 310.7887, 320.50, 240.50]
   resolution: [640, 480]
-  rostopic: /drone/stereo/left/image_raw
+  rostopic: /camera/image_raw

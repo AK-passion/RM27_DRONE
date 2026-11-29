@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""根据机体模型参数（需与 rm_drone.urdf.xacro 一致）生成 OpenVINS 单目/双目配置。
-实机标定后，请用 Kalibr 结果替换 kalibr_imucam_chain.yaml / kalibr_imu_chain.yaml。"""
+"""生成 OpenVINS 单目配置（仅单目，实机与仿真共用同一路彩色相机）。
+
+实机标定后，请用 Kalibr 的单目结果替换 kalibr_imucam_chain.yaml / kalibr_imu_chain.yaml。
+本脚本只用于生成结构模板，不替代标定。
+"""
 import math
 import os
 
@@ -10,13 +13,13 @@ PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(PKG, 'config', 'openvins')
 
 W, H, HFOV = 640, 480, 1.6
-CAM_PITCH = 0.65  # Dedicated navigation stereo; nearby texture gives useful depth parallax.
-BASELINE = 0.05
+# 单目彩色相机同时用于 VIO 与装甲识别，实际俯仰/安装位置必须用 Kalibr 标定替换。
+CAM_PITCH = 0.65
 CAM_POS = (0.045, 0.008)  # x, z
 IMU_RATE = 500.0
 # 比仿真真实噪声略大，留一点保守余量
 GYRO_ND, GYRO_RW, ACC_ND, ACC_RW = 0.0015, 3e-5, 0.015, 6e-4
-NS = '/drone'
+NS = '/camera'
 
 fx = (W / 2.0) / math.tan(HFOV / 2.0)
 cx, cy = (W + 1) / 2.0, (H + 1) / 2.0
@@ -29,32 +32,29 @@ def R_imu_cam():
     return Ry @ R_link_opt
 
 
-def T_rows(y):
+def T_rows():
     R = R_imu_cam()
-    p = np.array([CAM_POS[0], y, CAM_POS[1]])
+    p = np.array([CAM_POS[0], 0.0, CAM_POS[1]])
     T = np.eye(4)
     T[:3, :3] = R
     T[:3, 3] = p
     return '\n'.join('    - [' + ', '.join(f'{v:.9f}' for v in row) + ']' for row in T)
 
 
-def imucam(n_cam):
-    s = '%YAML:1.0\n\n'
-    names = [('left', BASELINE / 2), ('right', -BASELINE / 2)][:n_cam]
-    for i, (name, y) in enumerate(names):
-        overlaps = '[1]' if (n_cam == 2 and i == 0) else ('[0]' if n_cam == 2 else '[]')
-        s += f"""cam{i}:
-  T_imu_cam: # R_CtoI, p_CinI
-{T_rows(y)}
-  cam_overlaps: {overlaps}
+def imucam():
+    return f"""%YAML:1.0
+
+cam0:
+  T_imu_cam: # R_CtoI, p_CinI (replace with Kalibr)
+{T_rows()}
+  cam_overlaps: []
   camera_model: pinhole
   distortion_coeffs: [0.0, 0.0, 0.0, 0.0]
   distortion_model: radtan
   intrinsics: [{fx:.4f}, {fx:.4f}, {cx:.2f}, {cy:.2f}]
   resolution: [{W}, {H}]
-  rostopic: {NS}/stereo/{name}/image_raw
+  rostopic: {NS}/image_raw
 """
-    return s
 
 
 IMU_CHAIN = f"""%YAML:1.0
@@ -69,7 +69,7 @@ imu0:
   accelerometer_random_walk: {ACC_RW:.4e}
   gyroscope_noise_density: {GYRO_ND:.4e}
   gyroscope_random_walk: {GYRO_RW:.4e}
-  rostopic: {NS}/imu
+  rostopic: /imu
   time_offset: 0.0
   update_rate: {IMU_RATE}
   model: "kalibr"
@@ -96,15 +96,15 @@ imu0:
 """
 
 
-def estimator(n_cam, calib):
+def estimator(calib):
     return f"""%YAML:1.0 # need to specify the file type at the top!
 
 verbosity: "INFO"
 
 use_fej: true
 integration: "rk4"
-use_stereo: {'true' if n_cam == 2 else 'false'}
-max_cameras: {n_cam}
+use_stereo: false
+max_cameras: 1
 
 calib_cam_extrinsics: {calib}
 calib_cam_intrinsics: {calib}
@@ -161,7 +161,7 @@ filepath_std: "/tmp/ov_estimate_std.txt"
 filepath_gt: "/tmp/ov_groundtruth.txt"
 
 use_klt: true
-num_pts: {150 if n_cam == 1 else 120}
+num_pts: 150
 fast_threshold: 15
 grid_x: 5
 grid_y: 4
@@ -191,13 +191,12 @@ relative_config_imucam: "kalibr_imucam_chain.yaml"
 
 
 def main():
-    for name, n in (('mono', 1), ('stereo', 2)):
-        d = os.path.join(OUT, name)
-        os.makedirs(d, exist_ok=True)
-        open(os.path.join(d, 'estimator_config.yaml'), 'w').write(estimator(n, 'false'))
-        open(os.path.join(d, 'kalibr_imu_chain.yaml'), 'w').write(IMU_CHAIN)
-        open(os.path.join(d, 'kalibr_imucam_chain.yaml'), 'w').write(imucam(n))
-        print('wrote', d)
+    d = os.path.join(OUT, 'mono')
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, 'estimator_config.yaml'), 'w').write(estimator('false'))
+    open(os.path.join(d, 'kalibr_imu_chain.yaml'), 'w').write(IMU_CHAIN)
+    open(os.path.join(d, 'kalibr_imucam_chain.yaml'), 'w').write(imucam())
+    print('wrote', d)
     print(f'fx=fy={fx:.3f} cx={cx} cy={cy}')
     print('R_imu_cam=\n', R_imu_cam())
 

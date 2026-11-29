@@ -156,13 +156,17 @@ PnP 输出位于 `/drone/armors` 的每个 `ArmorDetection` 中：`pose_camera` 
 ./sim.sh gt detector:=yolo allow_blind_attack:=false
 ```
 
-视觉定位默认锁步，GT默认异步，可用 `lockstep:=true/false` 显式选择。IMU在物理步结束时同步采样并使用该物理时间戳；双目20Hz、物理/IMU500Hz。图像与点云的时效检查始终保留，不通过放宽门限接收旧数据。
+视觉定位默认锁步，GT默认异步，可用 `lockstep:=true/false` 显式选择。IMU在物理步结束时同步采样并使用该物理时间戳；单目20Hz、物理/IMU500Hz。图像与点云的时效检查始终保留，不通过放宽门限接收旧数据。
 
 相机渲染通过 `render_backend:=auto` 自动选择：`glxinfo -B` 检测到直接硬件 OpenGL 时使用桌面渲染（本机为 Intel D3D12），否则使用 Xvfb 软件渲染。安装 `mesa-utils` 提供检测工具；可显式设置 `render_backend:=native` 或 `software` 排查兼容性。Gazebo 渲染后端与 OpenVINO 推理设备独立，硬件渲染不代表 YOLO 改用 GPU。场景加载和首帧初始化仍需数秒，窗口会显示等待的相机话题。
 
 Gazebo 窗口使用 `gui_render_backend:=auto/native/software` 单独选择渲染，`auto` 跟随相机后端。启动时输出其 DISPLAY 与渲染方式；窗口通过 Qt XCB 显示，关闭 X11 共享内存传图以兼容 WSLg。出现有窗口但黑屏时可先用 `./sim.sh gui_render_backend:=software auto_start:=false`，相机仍可保持硬件渲染；软件渲染的场景窗口帧率可能明显降低，仅作为兼容选项。`gui:=false` 只启动服务端，没有 Gazebo 场景窗口；imshow 是独立窗口。
 
-所有仿真模式均保留左右目图像 `/drone/stereo/left/*`、`/drone/stereo/right/*`，不再按 VIO 模式裁剪可视化数据源；`mono` 的估计器只使用左目，`stereo` 使用双目，`gt/off` 不启动 OpenVINS。彩色识别相机保持 640×480、20 Hz 的仿真采样配置；深度相机默认开启，发布 `/drone/depth/depth/image_raw` 和 `/drone/depth/points`，供原有 RViz 深度图和点云显示使用。只有显式传入 `use_depth:=false` 才关闭深度数据源，下视 ToF 不受影响。仿真看门狗与数据按同一仿真时钟计龄，锁步等待不被算成实机断流；实机的单调时钟保护不受影响。
+所有仿真模式只保留单目图像 `/drone/camera/image_raw`；`mono` 的估计器使用该灰度图，`gt/off` 不启动
+OpenVINS。Real 分支已移除双目模式。彩色识别相机保持 640×480、20 Hz 的仿真采样配置；深度
+相机默认开启，发布 `/drone/depth/depth/image_raw` 和 `/drone/depth/points`，供原有 RViz 深度图
+和点云显示使用。只有显式传入 `use_depth:=false` 才关闭深度数据源，下视 ToF 不受影响。仿真
+看门狗与数据按同一仿真时钟计龄，锁步等待不被算成实机断流；实机的单调时钟保护不受影响。
 
 训练或评估使用对应的原始相机图像，不使用带检测框的debug图像。`tools/render_sim_dataset.py`、`train_sim_armor.py` 与 `quantize_sim_armor.py` 提供场景采集、关键点标注、微调和量化流程；配方与独立实例评估见默认模型的SOURCE.md和evaluation.json。旧权重保留作对照，不能把新模型的评估结果归给旧权重。
 
@@ -174,7 +178,7 @@ Gazebo 窗口使用 `gui_render_backend:=auto/native/software` 单独选择渲�
 
 后续适配应从原始相机采集覆盖距离、俯仰、背景和曝光的样本，按灯条端点标注关键点，建立独立验证集再微调。替换权重时保持输出约定，或同步实现对应解码器；用 `allow_blind_attack:=false` 验证视觉确认，分别统计漏检、误检及 PnP 位置误差。
 
-2026-10-22 新 STEP 场地验证：红蓝两侧均经过真值模式起飞、规划到巡航，双目、彩色、深度、点云及预览有数据，点云光学系可转换到 `map`。四个标准装甲正视近景均实际运行同一 C++ OpenVINO 后端：最高分约 0.12–0.47，默认 0.7 门限下均无有效检测，部分前哨站仍被预测为小基地。地图/类别接入完成不代表旧权重已经适应新图；后续需要采集带四关键点标注的多视角、距离与光照数据，按场景划分训练/验证集后微调并重新验收。不要用预览框冒充有效识别，或降低门限掩盖类别错误。
+2026-10-22 新 STEP 场地验证：红蓝两侧均经过真值模式起飞、规划到巡航，单目、彩色、深度、点云及预览有数据，点云光学系可转换到 `map`。四个标准装甲正视近景均实际运行同一 C++ OpenVINO 后端：最高分约 0.12–0.47，默认 0.7 门限下均无有效检测，部分前哨站仍被预测为小基地。地图/类别接入完成不代表旧权重已经适应新图；后续需要采集带四关键点标注的多视角、距离与光照数据，按场景划分训练/验证集后微调并重新验收。不要用预览框冒充有效识别，或降低门限掩盖类别错误。
 
 
 ## 深度辅助装甲距离

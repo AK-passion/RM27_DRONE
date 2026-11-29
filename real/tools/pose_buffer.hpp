@@ -1,0 +1,79 @@
+#pragma once
+// Bounded odometry history for image-time pose lookup. The ROS nodes interpolated
+// odometry at the camera timestamp instead of using the newest pose; this keeps
+// that behavior without ROS/tf.
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <optional>
+
+#include <Eigen/Geometry>
+
+#include "tools/types.hpp"
+
+namespace rm_drone
+{
+
+class PoseBuffer
+{
+public:
+  explicit PoseBuffer(std::size_t capacity = 400) : capacity_(capacity) {}
+
+  void clear() {samples_.clear();}
+
+  void push(const OdometrySample & sample)
+  {
+    if (!std::isfinite(sample.stamp_s) || !sample.position.allFinite() ||
+      !sample.orientation.coeffs().allFinite()) {
+      return;
+    }
+    if (!samples_.empty() && sample.stamp_s <= samples_.back().stamp_s) {return;}
+    samples_.push_back(sample);
+    while (samples_.size() > capacity_) {samples_.pop_front();}
+  }
+
+  // Returns map<-body at `stamp`. Allows `max_gap` seconds of extrapolation at
+  // the newest end; older-than-oldest samples are rejected.
+  std::optional<Eigen::Isometry3d> poseAt(double stamp, double max_gap = 0.05) const
+  {
+    if (samples_.empty() || !std::isfinite(stamp)) {return std::nullopt;}
+    if (stamp < samples_.front().stamp_s) {return std::nullopt;}
+    if (stamp >= samples_.back().stamp_s) {
+      if (stamp - samples_.back().stamp_s > max_gap) {return std::nullopt;}
+      return toIsometry(samples_.back());
+    }
+    const auto upper = std::lower_bound(samples_.begin(), samples_.end(), stamp,
+      [](const OdometrySample & sample, double value) {return sample.stamp_s < value;});
+    if (upper == samples_.begin()) {return toIsometry(samples_.front());}
+    const auto lower = std::prev(upper);
+    const double span = upper->stamp_s - lower->stamp_s;
+    if (!(span > 1e-9) || span > 0.1) {return std::nullopt;}
+    const double alpha = (stamp - lower->stamp_s) / span;
+    Eigen::Isometry3d out = Eigen::Isometry3d::Identity();
+    out.translation() = (1.0 - alpha) * lower->position + alpha * upper->position;
+    out.linear() = lower->orientation.normalized().slerp(alpha, upper->orientation.normalized()).toRotationMatrix();
+    return out;
+  }
+
+  std::optional<OdometrySample> latest() const
+  {
+    if (samples_.empty()) {return std::nullopt;}
+    return samples_.back();
+  }
+
+  bool empty() const {return samples_.empty();}
+
+private:
+  static Eigen::Isometry3d toIsometry(const OdometrySample & sample)
+  {
+    Eigen::Isometry3d out = Eigen::Isometry3d::Identity();
+    out.translation() = sample.position;
+    out.linear() = sample.orientation.normalized().toRotationMatrix();
+    return out;
+  }
+
+  std::size_t capacity_;
+  std::deque<OdometrySample> samples_;
+};
+
+}  // namespace rm_drone

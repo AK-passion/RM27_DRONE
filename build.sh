@@ -3,7 +3,7 @@
 set -eo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PATCH="$ROOT/patches/openvins-static-zupt.patch"
-VIO_SOURCE="$ROOT/ws/src/open_vins"
+VIO_SOURCE="$ROOT/real/tasks/vio/open_vins"
 if [[ ! -f "$VIO_SOURCE/ov_msckf/src/core/VioManager.cpp" ]]; then
   echo '请先运行 git submodule update --init --recursive' >&2
   exit 1
@@ -19,4 +19,4 @@ fi
 source /opt/ros/humble/setup.bash
 cd "$ROOT/ws"
 export MAKEFLAGS="${MAKEFLAGS:--j1}"
-exec colcon build --symlink-install --executor sequential "$@"
+exec colcon build --base-paths "$ROOT/ws/src" "$VIO_SOURCE" --symlink-install --executor sequential "$@"

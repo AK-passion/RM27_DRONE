@@ -30,15 +30,11 @@ add_executable(mission_node src/mission_node.cpp)
 ament_target_dependencies(mission_node rclcpp rm_drone_msgs rm_drone_control nav_msgs sensor_msgs geometry_msgs visualization_msgs std_msgs)
 target_link_libraries(mission_node rm_planning)
 
-add_executable(referee_sim_node src/referee_sim_node.cpp)
-ament_target_dependencies(referee_sim_node rclcpp rm_drone_msgs rm_drone_control nav_msgs visualization_msgs std_msgs)
-target_link_libraries(referee_sim_node yaml-cpp)
-
 add_executable(plan_test src/plan_test.cpp)
 target_link_libraries(plan_test rm_planning)
 ament_target_dependencies(plan_test rm_drone_control)
 
-install(TARGETS rm_planning mission_node referee_sim_node plan_test
+install(TARGETS rm_planning mission_node plan_test
   ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})

@@ -1,5 +1,10 @@
 # RM27 DRONE
 
+> 当前 Real 分支的独立 C++ 实机工程在 `real/`，使用 `cmake -S real -B real/build` 和 `cmake --build real/build` 构建。
+> 实机只有一颗固定斜下视彩色单目相机，同一路图像用于单目 VIO、装甲识别和 ArUco 降落；没有双目、下视相机和深度相机。因此 `real/` 默认不构建 EGO，规划使用静态 A* + minimum-snap；单进程运行时见 `real/runtime/`。
+> `real/` 已迁移定位（ESKF/OpenVINS 单目）、视觉（YOLO/装甲 PnP/ArUco 降落）、规划（A*/minimum-snap）和位置控制，全部不依赖 ROS；通信、飞控桥、TF 和消息传输留在宿主层。详见 [real/README.md](real/README.md)。
+> `ws/src/` 保留原 ROS 算法源码，供实机移植参考。下文的仿真命令和截图是原版记录，运行 Gazebo 请使用 `main` 分支。
+
 这是一个 RoboMaster 2027 无人机仿真项目，用 ROS 2 Humble、Gazebo Classic 11 和 C++ 实现。
 
 目前主要跑单机流程：从机库起飞，飞到敌方基地或前哨站，识别装甲并接触目标，然后撤离、返航，在机库上方视觉对中、降落停桨。默认在比赛时间内重复接近目标，也可以只跑一次。
@@ -49,16 +54,16 @@ source ws/install/setup.bash
 
 这条命令会打开 Gazebo、RViz 和识别窗口，飞机保持停桨。确认场景和图像正常后，再跑任务。直接运行 `./sim.sh` 会进入自动比赛流程。
 
-默认用双目 OpenVINS + ESKF 定位、YOLO 识别和 EGO 在线规划。场地用 2027 V1.0.0 STEP，直接启动就会加载。地图和渲染细节在后面说明。
+默认用单目 OpenVINS + ESKF 定位、YOLO 识别和 EGO 在线规划。场地用 2027 V1.0.0 STEP，直接启动就会加载。地图和渲染细节在后面说明。
 
 按需要选一条运行：
 
 ```bash
-./sim.sh                          # 双目VIO + YOLO + EGO，自动比赛流程
+./sim.sh                          # 单目VIO + YOLO + EGO，自动比赛流程
 ./sim.sh mission_mode:=single      # 单次接触后返航，适合闭环验收
 ./sim.sh gt mission_mode:=single   # 显式真值调试
 ./sim.sh mono allow_blind_attack:=false   # 单目 VIO，冲击前要求视觉确认
-./sim.sh stereo allow_blind_attack:=false # 双目 VIO，冲击前要求视觉确认
+
 ```
 
 EGO 按采样时间把深度点云融合到地图，遇到新障碍会重新规划。深度断流、轨迹过期或近距障碍会触发刹停。任务节点统一发布控制设定点，EGO 把轨迹交给它。场地 CAD 可以作为静态先验，详细说明见[导航文档](docs/navigation.md)。
@@ -114,7 +119,7 @@ EGO 按采样时间把深度点云融合到地图，遇到新障碍会重新规�
 flowchart LR
     RGB[前视 / 斜视彩色相机] --> DET[YOLO11 / 灯条识别]
     DET --> PNP[IPPE PnP 装甲位姿]
-    STEREO[单目 / 双目相机] --> VIO[OpenVINS]
+    MONO[单目彩色相机] --> VIO[OpenVINS]
     VIO --> EST[ESKF 状态估计]
     IMU[IMU、下视 ToF 与气压计] --> EST
     GT[Gazebo 真值：调试模式] --> EST
@@ -137,19 +142,19 @@ flowchart LR
     FC --> SIM[仿真飞控与四旋翼动力学]
 ```
 
-`map` 使用 ENU，原点位于场地中心，+x 指向蓝方。视觉输入是彩色相机，VIO 使用独立的单目/双目灰度流。
+`map` 使用 ENU，原点位于场地中心，+x 指向蓝方。视觉输入是彩色相机，VIO 使用同一路彩色相机图像转灰度（单目）。
 
 ## 运行模式和参数
 
 | 用法 | 定位来源 | 适用场景 |
 |---|---|---|
-| `./sim.sh` | 双目 OpenVINS + ESKF | 默认自动比赛流程 |
+| `./sim.sh` | 单目 OpenVINS + ESKF | 默认自动比赛流程 |
 | `./sim.sh gt` | 仿真真值，关闭 VIO | 显式控制、轨迹与场景调试 |
 | `./sim.sh mono` | 单目 OpenVINS + ESKF | 单目视觉惯性定位验收 |
-| `./sim.sh stereo` | 双目 OpenVINS + ESKF | 双目视觉惯性定位验收 |
+
 | `./sim.sh off` | ESKF，不启 VIO、不用真值 | IMU / ToF 与估计器调试 |
 
-`mono`、`stereo` 只切换定位方式，识别方式由 `detector` 单独控制。视觉模式要求 VIO 健康，参数和定位模式冲突时会报错，不会自动换成真值。
+`mono` 只切换定位方式，识别方式由 `detector` 单独控制。视觉模式要求 VIO 健康，参数和定位模式冲突时会报错，不会自动换成真值。
 
 | 参数 | 用途 | 默认 |
 |---|---|---|
@@ -287,7 +292,7 @@ EGO 默认使用 20 Hz 深度点云，`planner:=astar` 切到静态 A* + minimum
 |---|---|---|
 | 项目使用的 RMUC 2027 V1.0.0 STEP 场地与能量单元 | 新赛季完整场地几何、面颜色、原生装甲外壳和道具 | 保留原作者权利；原始文件未提供下载链接或独立许可，不按项目 MIT 重许可。见[CAD 来源与转换](ws/src/rm_field_gazebo/models/rmuc2027_official/SOURCE.md) |
 | [EGO-Planner / EGO-Swarm — ZJU-FAST-Lab](https://github.com/ZJU-FAST-Lab/ego-planner-swarm)，Xin Zhou、Jiangchao Zhu、Hongyu Zhou、Chao Xu、Fei Gao 及贡献者 | ROS 2 分支的 B-spline 优化核心、局部搜索与多项式初始化；本项目新增在线点云映射和任务适配 | 固定提交 `23a8d5a191711dd65633df689bd00f55d4dea8f9`；GPL-3.0，保留原始声明和[集成来源说明](ws/src/rm_ego_planner/SOURCE.md) |
-| [OpenVINS — rpng/open_vins](https://github.com/rpng/open_vins)，Patrick Geneva、Guoquan Huang、Kevin Eckenhoff 及贡献者 | 单目/双目视觉惯性里程计 | 直接包含为 `ws/src/open_vins` 子模块，固定提交 `69488123ed9362dd44b6f28e7f4680abbff1442b`；GPL-3.0-or-later |
+| [OpenVINS — rpng/open_vins](https://github.com/rpng/open_vins)，Patrick Geneva、Guoquan Huang、Kevin Eckenhoff 及贡献者 | 单目视觉惯性里程计（本分支仅单目） | 直接包含为 `ws/src/open_vins` 子模块，固定提交 `69488123ed9362dd44b6f28e7f4680abbff1442b`；GPL-3.0-or-later |
 | [Daedalus — bevy_robomaster_simulator](https://github.com/Blackjack200/bevy_robomaster_simulator)，Blackjack200 / Actor&Thinker | 旧图曾使用的能量机关 `POWER.glb`、科技核心与机械臂 `TECH_CORE.glb` | 导入并转换为场景网格，固定提交 `43681255bc5415cdc15797d54fe7478062af42ed`；保留原模型、AGPL-3.0 许可及[转换说明](ws/src/rm_field_gazebo/models/rm_field/meshes/source/README.md) |
 | RMUC 2026 场地网格，模型元数据署名 **pb2025 / ITL_Hero_Shoot**；相关项目：[北极熊 rmu_gazebo_simulator](https://github.com/SMBU-PolarBear-Robotics-Team/rmu_gazebo_simulator)、[ITL_Hero_Shoot](https://github.com/qwq9966qwq/ITL_Hero_Shoot) | 旧图使用过的场地外观原网格及配色衍生网格；当前场地改用 STEP | 原网格保存在 `ws/src/rm_field_gazebo/models/rmuc_2026`；沿用模型上游许可。北极熊工程的 Apache-2.0 声明与具体模型的授权范围分别记录，见[详细来源](docs/credits.md) |
 | [RM27 本地来源工程](https://github.com/abing-coder/RM27)，所用视觉代码保留 **TongjiSuperPower** 版权；对应视觉框架参考 [sp_vision_25](https://github.com/TongjiSuperPower/sp_vision_25) | `yolo11.xml/.bin` 权重副本、YOLO11 预处理/输出解码约定及装甲类别表 | 权重从本地 RM27 工程复制，ROS 2 推理封装在本项目中实现；保留其代码 MIT 许可、版权声明和[文件哈希](ws/src/rm_drone_vision/models/SOURCE.md)。权重的原始训练来源与独立授权尚未核实，不将其归为本项目训练成果 |
