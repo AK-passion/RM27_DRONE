@@ -1,19 +1,38 @@
-# Consolidated configuration for the standalone real/ C++ pipeline.
-# field_map and openvins_config are relative to this file or absolute.
-field_map: ../tasks/planning/field_map_official.yaml
+# vio_test 使用的单目 OpenVINS 配置，路径相对于本文件。
 openvins_config: ../tasks/vio/calibration/mono/estimator_config.yaml
 
+# 串口诊断、serial_test 和 vio_test 使用。
 serial:
-  device: "/dev/ttyUSB0"
+  device: "/dev/ttyS2"
   baud: 115200
 
-runtime:
-  use_vio: true
-  use_armor: true
-  use_landing: true
-  armor_rate_hz: 15.0
-  landing_rate_hz: 15.0
+# 相机设备、分辨率与墙码诊断标定。
+camera:
+  device: "/dev/video0"
+  # 用实际标定分辨率替换零值。
+  image_width: 0
+  image_height: 0
+  # 相机内参，标定分辨率必须与采集分辨率匹配。
+  camera_matrix:
+    - [0., 0., 0.]
+    - [0., 0., 0.]
+    - [0., 0., 1.]
+  # 镜头畸变系数，按相机标定结果填写。
+  distortion_coefficients: [0., 0., 0., 0., 0.]
 
+  # 行优先 4×4 相机到机体变换。现有诊断输出沿用 FRD，项目计划改用 FLU，标定前需先统一代码约定。
+  # 标定后可按下面的四行填写，tx、ty、tz 的单位是米。
+  #   - [r00, r01, r02, tx]
+  #   - [r10, r11, r12, ty]
+  #   - [r20, r21, r22, tz]
+  #   - [0, 0, 0, 1]
+  T_body_from_camera: []
+
+# 以下是仍有对应源码、尚未接到当前可执行入口的模块参数。
+# 静态规划场地图路径，相对于本文件。
+field_map: ../tasks/planning/field_map_official.yaml
+
+# 板端位置控制器，包括反馈增益、限幅和故障降级参数。
 control:
   require_vio: true
   mass: 0.150
@@ -30,6 +49,7 @@ control:
   hover_thrust: 0.25
   thrust_limit: 0.35
 
+# 外层 ESKF 参数。vio_test 使用 OpenVINS 自己的标定文件。
 estimator:
   team: red
   init_z_offset: 0.023
@@ -38,7 +58,6 @@ estimator:
   acc_random_walk: 0.0006
   gyro_random_walk: 0.00003
   use_vio: true
-  # 本机只有单目 VIO + IMU，没有 ToF/气压计。保留参数仅为以后加传感器。
   use_tof: false
   use_barometer: false
   tof_timeout: 0.25
@@ -52,6 +71,7 @@ estimator:
   vio_timeout: 0.3
   use_armor_landmarks: true
 
+# 现有任务与静态地图规划模块的参数，含旧赛场任务字段。
 mission:
   team: red
   target: auto
@@ -97,6 +117,7 @@ mission:
   floor_margin: 0.30
   plan_ceiling: 1.55
 
+# 视觉检测与墙码观测模块参数，包括模型、筛选阈值和墙码尺寸。
 vision:
   detector_backend: yolo
   enemy_color: blue
@@ -118,14 +139,11 @@ vision:
   max_reprojection_error: 4.0
   min_distance: 0.2
   max_distance: 8.0
-  yolo_model: ws/src/rm_drone_vision/models/sim_armor/armor.xml
+  yolo_model: real/tasks/vision/models/sim_armor/armor.xml
   yolo_device: CPU
   yolo_score_threshold: 0.7
   yolo_nms_threshold: 0.3
   yolo_threads: 2
-  # Monocular ArUco/AprilTag landing on the pad. marker_offset_m maps the marker
-  # centre to the pad contact point in the marker frame (x right, y up, z out of
-  # the marker plane). Measure the printed marker side accurately.
   landing_dictionary_id: 0      # cv::aruco::DICT_4X4_50
   landing_marker_id: 0
   landing_marker_side_m: 0.10
@@ -134,9 +152,7 @@ vision:
   landing_max_distance: 4.0
   landing_max_reprojection_error: 3.0
 
-# Optional EGO planner parameters. This airframe has no depth camera, so the
-# runtime never builds or uses EGO; the section is kept only for a future lidar/
-# depth upgrade with -DRM_ENABLE_EGO=ON.
+# 可选 EGO 局部避障参数，默认不构建。
 ego:
   resolution: 0.1
   use_static_prior: true
@@ -176,34 +192,3 @@ ego:
   optimization_max_vel: 0.692820323
   optimization_max_acc: 1.154700538
   optimization_order: 3
-
-camera:
-  # One physical color camera is shared by mono VIO, armor detection and ArUco
-  # landing. It is mounted in a fixed oblique-down pose; measure this mount.
-  # The runtime refuses to start until image size and T_body_from_camera are set.
-  # Replace zeros with the measured calibration at the intended capture resolution.
-  image_width: 0
-  image_height: 0
-  camera_matrix:
-     rows: 3
-     cols: 3
-     dt: d
-     # Row-major: fx, 0, cx, 0, fy, cy, 0, 0, 1
-     data: [0., 0., 0., 0., 0., 0., 0., 0., 1.]
-  distortion_coefficients:
-     rows: 1
-     cols: 5
-     dt: d
-     # Example layout: k1, k2, p1, p2, k3. Match cols to your calibration.
-     data: [0., 0., 0., 0., 0.]
-
-  # Row-major 4x4 homogeneous transforms: p_target = R * p_camera + t.
-  # Translation is in meters; camera optical axes are right, down, forward.
-  # Fill with [r00, r01, r02, tx, r10, r11, r12, ty,
-  #            r20, r21, r22, tz, 0., 0., 0., 1.].
-  # IMU axes must match the samples actually sent to VIO. Required for exact
-  # VIO (IMU frame) -> body conversion; if empty the runtime assumes IMU == body.
-  T_imu_from_camera: []
-  # Body axes are PX4 FRD: forward, right, down.
-  # Required. Camera optical translation is the camera origin in body coordinates.
-  T_body_from_camera: []

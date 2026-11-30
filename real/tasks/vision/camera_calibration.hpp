@@ -10,7 +10,8 @@
 
 namespace rm_drone
 {
-cv::Mat readCalibrationMatrix(const YAML::Node & node);
+// Accepts rows of values, a flat sequence, or the legacy rows/cols/data map.
+cv::Mat readCalibrationMatrix(const YAML::Node & node, int flat_rows = 1);
 
 struct CameraCalibration
 {

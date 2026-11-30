@@ -14,12 +14,13 @@
 #include <string>
 #include <vector>
 #include <opencv2/aruco.hpp>
+#include <opencv2/calib3d.hpp>
 #include <opencv2/imgcodecs.hpp>
 
 int main(int argc, char **argv)
 {
-#ifdef RM_DRONE_LINUX_UART
   const std::string mode = argc > 1 ? argv[1] : "";
+#ifdef RM_DRONE_LINUX_UART
   if (mode == "--serial" || mode == "--imu") {
     if (argc != 3 && argc != 4) {
       std::cerr << "Usage: rm_drone_real (--serial | --imu) MAIN_YAML | DEVICE BAUD\n";
@@ -55,23 +56,32 @@ int main(int argc, char **argv)
     }
   }
 #endif
-  if (argc != 6) {
-    std::cerr << "Usage: rm_drone_real IMAGE_OR_DEV_VIDEO MAIN_YAML DICTIONARY_ID MARKER_ID SIDE_M\n";
+  const bool locate_hangar = mode == "--locate-hangar";
+  if (argc != (locate_hangar ? 3 : 6)) {
+    std::cerr << "Usage: rm_drone_real --locate-hangar MAIN_YAML\n"
+              << "       rm_drone_real IMAGE_OR_DEV_VIDEO MAIN_YAML DICTIONARY_ID MARKER_ID SIDE_M\n";
     return 1;
   }
 
   try {
-    const int dictionary = std::stoi(argv[3]);
-    const int marker_id = std::stoi(argv[4]);
-    const float side_m = std::stof(argv[5]);
+    const auto config = YAML::LoadFile(argv[2]);
+    const auto calibration = rm_drone::configSection(config, "camera");
+    const auto marker = config["vision"];
+    const int dictionary = locate_hangar ? marker["landing_dictionary_id"].as<int>() : std::stoi(argv[3]);
+    const int marker_id = locate_hangar ? marker["landing_marker_id"].as<int>() : std::stoi(argv[4]);
+    const float side_m = locate_hangar ? marker["landing_marker_side_m"].as<float>() : std::stof(argv[5]);
+    const double max_reprojection_error =
+      locate_hangar ? marker["landing_max_reprojection_error"].as<double>() : 0.0;
+    if (locate_hangar && (!std::isfinite(max_reprojection_error) || max_reprojection_error <= 0.0)) {
+      throw std::invalid_argument("landing_max_reprojection_error must be positive");
+    }
     if (dictionary < cv::aruco::DICT_4X4_50 ||
         dictionary > cv::aruco::DICT_APRILTAG_36h11 ||
         marker_id < 0 || !std::isfinite(side_m) || side_m <= 0) {
       throw std::invalid_argument("Invalid marker parameters");
     }
 
-    const auto calibration = rm_drone::configSection(YAML::LoadFile(argv[2]), "camera");
-    auto intrinsics = rm_drone::readCalibrationMatrix(calibration["camera_matrix"]);
+    auto intrinsics = rm_drone::readCalibrationMatrix(calibration["camera_matrix"], 3);
     auto distortion = rm_drone::readCalibrationMatrix(calibration["distortion_coefficients"]);
     if (intrinsics.rows != 3 || intrinsics.cols != 3 ||
         intrinsics.channels() != 1 || !cv::checkRange(intrinsics) ||
@@ -83,20 +93,23 @@ int main(int argc, char **argv)
       throw std::invalid_argument("Camera calibration requires positive fx and fy");
     }
 
-    const auto extrinsic = rm_drone::getVec(calibration, "T_body_from_camera", {});
+    const auto extrinsic = rm_drone::readCalibrationMatrix(calibration["T_body_from_camera"], 4);
+    if (locate_hangar && extrinsic.empty()) {
+      throw std::invalid_argument("Hangar localization requires calibrated camera.T_body_from_camera");
+    }
     cv::Matx33d body_from_camera_rotation;
     cv::Vec3d camera_origin_in_body;
     if (!extrinsic.empty()) {
-      if (extrinsic.size() != 16 || !cv::checkRange(cv::Mat(extrinsic)) ||
-          extrinsic[12] != 0 || extrinsic[13] != 0 ||
-          extrinsic[14] != 0 || extrinsic[15] != 1) {
+      if (extrinsic.rows != 4 || extrinsic.cols != 4 || !cv::checkRange(extrinsic) ||
+          extrinsic.at<double>(3, 0) != 0 || extrinsic.at<double>(3, 1) != 0 ||
+          extrinsic.at<double>(3, 2) != 0 || extrinsic.at<double>(3, 3) != 1) {
         throw std::invalid_argument("T_body_from_camera must be a row-major rigid 4x4 transform");
       }
       for (int row = 0; row < 3; ++row) {
         for (int col = 0; col < 3; ++col) {
-          body_from_camera_rotation(row, col) = extrinsic[4 * row + col];
+          body_from_camera_rotation(row, col) = extrinsic.at<double>(row, col);
         }
-        camera_origin_in_body[row] = extrinsic[4 * row + 3];
+        camera_origin_in_body[row] = extrinsic.at<double>(row, 3);
       }
       const auto orthogonality = body_from_camera_rotation.t() * body_from_camera_rotation;
       if (cv::norm(cv::Mat(orthogonality - cv::Matx33d::eye())) > 1e-3 ||
@@ -106,6 +119,29 @@ int main(int argc, char **argv)
     }
 
     const auto process = [&](const cv::Mat &image) {
+      if (locate_hangar) {
+        const auto observation = landing::detect_marker(
+          image, intrinsics, distortion, dictionary, marker_id, side_m);
+        if (!observation || !std::isfinite(observation->reprojection_error) ||
+            observation->reprojection_error > max_reprojection_error ||
+            !cv::checkRange(cv::Mat(observation->rotation)) ||
+            !cv::checkRange(cv::Mat(observation->translation))) {
+          return false;
+        }
+        cv::Matx33d camera_from_marker_rotation;
+        cv::Rodrigues(observation->rotation, camera_from_marker_rotation);
+        const cv::Matx33d marker_from_body_rotation =
+          (body_from_camera_rotation * camera_from_marker_rotation).t();
+        const cv::Vec3d marker_in_body =
+          body_from_camera_rotation * observation->translation + camera_origin_in_body;
+        const cv::Vec3d body_in_marker = -(marker_from_body_rotation * marker_in_body);
+        cv::Vec3d marker_from_body_rotation_vector;
+        cv::Rodrigues(marker_from_body_rotation, marker_from_body_rotation_vector);
+        std::cout << "marker_from_body rotation_vector_rad " << marker_from_body_rotation_vector
+                  << " translation_m " << body_in_marker
+                  << " reprojection_px " << observation->reprojection_error << std::endl;
+        return true;
+      }
       const auto pose = landing::estimate_marker_pose(
         image, intrinsics, distortion, dictionary, marker_id, side_m);
       if (!pose) {
@@ -123,8 +159,8 @@ int main(int argc, char **argv)
       return true;
     };
 
-    const std::string input = argv[1];
-    if (input.rfind("/dev/", 0) != 0) {
+    const std::string input = locate_hangar ? calibration["device"].as<std::string>() : argv[1];
+    if (!locate_hangar && input.rfind("/dev/", 0) != 0) {
       const auto image = cv::imread(input, cv::IMREAD_GRAYSCALE);
       if (image.empty()) {
         throw std::runtime_error("Cannot read image: " + input);
@@ -140,7 +176,7 @@ int main(int argc, char **argv)
 
     io::Camera camera(input, width, height);
     while (true) {
-      process(camera.read());
+      if (process(camera.read()) && locate_hangar) return 0;
     }
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

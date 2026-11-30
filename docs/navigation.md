@@ -4,7 +4,7 @@
 
 系统默认使用 EGO-Planner 进行局部轨迹优化，在线地图在有限场地范围内累计占据，不进行回环检测或全局 SLAM。比赛任务仍由 `mission_node` 选择目标并执行起飞、巡航、视觉确认、冲击、撤离和降落；EGO 接收巡航目标，输出 B-spline。任务节点在 50 Hz 控制循环中计算设定点，是 `/drone/setpoint` 的唯一发布者。
 
-算法来源：[ZJU-FAST-Lab/ego-planner-swarm](https://github.com/ZJU-FAST-Lab/ego-planner-swarm)，官方 `ros2_version` 分支，固定提交 `23a8d5a191711dd65633df689bd00f55d4dea8f9`。代码、GPL-3.0 许可和适配修改见 [rm_ego_planner/SOURCE.md](../ws/src/rm_ego_planner/SOURCE.md)。本项目接入的是其实际 B-spline 优化核心；点云融合、任务接口与健康保护由本项目实现，不使用上游的模拟飞控。
+算法来源：[ZJU-FAST-Lab/ego-planner-swarm](https://github.com/ZJU-FAST-Lab/ego-planner-swarm)，官方 `ros2_version` 分支，固定提交 `23a8d5a191711dd65633df689bd00f55d4dea8f9`。代码、GPL-3.0 许可和适配修改见 [rm_ego_planner/SOURCE.md](../real/tasks/ego/SOURCE.md)。本项目接入的是其实际 B-spline 优化核心；点云融合、任务接口与健康保护由本项目实现，不使用上游的模拟飞控。
 
 ## 数据流
 

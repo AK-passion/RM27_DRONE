@@ -32,7 +32,7 @@ target_include_directories(rm_planning PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(rm_planning PUBLIC rm_control Eigen3::Eigen yaml-cpp)
 
 add_library(rm_estimation STATIC
-  estimation/eskf.cpp)
+  tasks/estimation/eskf.cpp)
 target_include_directories(rm_estimation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(rm_estimation PUBLIC rm_control Eigen3::Eigen yaml-cpp)
 
@@ -61,21 +61,21 @@ endif()
 
 if(RM_ENABLE_EGO)
   add_library(rm_ego STATIC
-    ego/local_planner.cpp
-    ego/vendor/bspline_opt/src/uniform_bspline.cpp
-    ego/vendor/bspline_opt/src/bspline_optimizer.cpp
-    ego/vendor/bspline_opt/src/gradient_descent_optimizer.cpp
-    ego/vendor/path_searching/src/dyn_a_star.cpp
-    ego/vendor/traj_utils/src/polynomial_traj.cpp
-    ego/vendor/plan_manage/src/planner_manager.cpp)
+    tasks/ego/local_planner.cpp
+    tasks/ego/vendor/bspline_opt/src/uniform_bspline.cpp
+    tasks/ego/vendor/bspline_opt/src/bspline_optimizer.cpp
+    tasks/ego/vendor/bspline_opt/src/gradient_descent_optimizer.cpp
+    tasks/ego/vendor/path_searching/src/dyn_a_star.cpp
+    tasks/ego/vendor/traj_utils/src/polynomial_traj.cpp
+    tasks/ego/vendor/plan_manage/src/planner_manager.cpp)
   target_include_directories(rm_ego PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/ego
-    ${CMAKE_CURRENT_SOURCE_DIR}/ego/vendor/bspline_opt/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/ego/vendor/path_searching/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/ego/vendor/traj_utils/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/ego/vendor/plan_env/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/ego/vendor/plan_manage/include)
+    ${CMAKE_CURRENT_SOURCE_DIR}/tasks/ego
+    ${CMAKE_CURRENT_SOURCE_DIR}/tasks/ego/vendor/bspline_opt/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/tasks/ego/vendor/path_searching/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/tasks/ego/vendor/traj_utils/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/tasks/ego/vendor/plan_env/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/tasks/ego/vendor/plan_manage/include)
   target_link_libraries(rm_ego PUBLIC rm_planning rm_control Eigen3::Eigen Threads::Threads)
 endif()
 
@@ -91,6 +91,10 @@ target_link_libraries(rm_drone_real PRIVATE rm_vision Threads::Threads)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(rm_drone_real PRIVATE io/serial/serial.cpp)
   target_compile_definitions(rm_drone_real PRIVATE RM_DRONE_LINUX_UART)
+  add_executable(serial_test src/serial_test.cpp io/serial/serial.cpp)
+  target_include_directories(serial_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(serial_test PRIVATE yaml-cpp Threads::Threads)
+  install(TARGETS serial_test RUNTIME DESTINATION bin)
 endif()
 
 if(RM_ENABLE_VIO)
@@ -103,6 +107,11 @@ if(RM_ENABLE_VIO)
   target_compile_features(rm_vio PUBLIC cxx_std_17)
   target_include_directories(rm_vio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS} ${OPENVINS_INCLUDE_DIR})
   target_link_libraries(rm_vio PUBLIC Eigen3::Eigen ${OpenCV_LIBS} ${OPENVINS_LIBRARY})
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(vio_test src/vio_test.cpp io/camera/camera.cpp io/serial/serial.cpp)
+    target_link_libraries(vio_test PRIVATE rm_vio yaml-cpp Threads::Threads)
+    install(TARGETS vio_test RUNTIME DESTINATION bin)
+  endif()
 endif()
 
 install(TARGETS rm_drone_real rm_control rm_planning rm_estimation rm_vision rm_marker

@@ -1,0 +1,50 @@
+#include "io/serial/serial.hpp"
+
+#include <chrono>
+#include <exception>
+#include <iomanip>
+#include <iostream>
+
+#include <yaml-cpp/yaml.h>
+
+int main(int argc, char **argv)
+{
+  if (argc != 2) {
+    std::cerr << "Usage: serial_test MAIN_YAML\n";
+    return 1;
+  }
+
+  try {
+    const auto config = YAML::LoadFile(argv[1]);
+    const auto settings = config["serial"];
+    io::Serial serial(settings["device"].as<std::string>(), settings["baud"].as<int>());
+
+    int sequence = 1;
+    auto next_send = std::chrono::steady_clock::now();
+
+    std::cout << "receive_time_ns,gx_rad_s,gy_rad_s,gz_rad_s,ax_m_s2,ay_m_s2,az_m_s2\n";
+    std::cout << std::setprecision(9);
+    while (true) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= next_send) {
+        const auto value = static_cast<float>(sequence);
+        serial.send(io::TxPacket{value, value, value});
+        std::cerr << "Sent AK: vx=" << sequence << ", vy=" << sequence
+                  << ", vz=" << sequence << '\n';
+        sequence = sequence == 10 ? 1 : sequence + 1;
+        next_send = now + std::chrono::seconds(1);
+      }
+      const auto batch = serial.read_imu();
+      for (const auto &packet : batch.packets) {
+        std::cout << batch.received_at_ns;
+        for (float component : packet.angular_velocity_rad_s) std::cout << ',' << component;
+        for (float component : packet.specific_force_m_s2) std::cout << ',' << component;
+        std::cout << '\n';
+      }
+      std::cout.flush();
+    }
+  } catch (const std::exception &error) {
+    std::cerr << "serial_test: " << error.what() << '\n';
+    return 1;
+  }
+}

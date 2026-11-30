@@ -8,13 +8,13 @@
 |---|---|---|
 | `rm_drone_control/include/*` | `control/` | 场地地图、故障策略、数学工具 |
 | `rm_drone_control/src/position_controller_node.cpp` | `control/position_controller.*` | 位置控制律 → 姿态 + 推力 |
-| `rm_drone_estimator/src/eskf_node.cpp` | `estimation/eskf.*` | ESKF、VIO 对齐、ToF/气压/视觉地标/降落校正 |
+| `rm_drone_estimator/src/eskf_node.cpp` | `tasks/estimation/eskf.*` | ESKF、VIO 对齐、ToF/气压/视觉地标/降落校正 |
 | `rm_drone_planner/src/planning.cpp` | `planning/planning.*` | 占据栅格、A*、minimum-snap |
 | `rm_drone_planner/src/mission_node.cpp` | `planning/mission.*` | 起飞、巡航、搜索、冲击、撤离、返航、降落状态机 |
 | `rm_drone_vision/src/yolo_*.cpp` | `vision/yolo_*` | OpenVINO YOLO11 解码与推理 |
 | `rm_drone_vision/src/armor_detector_node.cpp` | `vision/armor_detector.*` | 灯条/关键点 → PnP → map 位姿、深度平面校正 |
 | `rm_drone_vision/src/landing_detector_node.cpp` | `vision/marker_landing.*` | 改为单目 ArUco/AprilTag PnP 降落反馈（原下视 RGB-D H 平台实现已移除） |
-| `rm_ego_planner/*` | `ego/` | 保留为可选模块（默认不构建）；本机无深度，运行时使用静态 A* |
+| `rm_ego_planner/*` | `tasks/ego/` | 保留为可选模块（默认不构建）；本机无深度，运行时使用静态 A* |
 | `runtime/` | `runtime/` | 单相机进程内运行时 |
 | `real/tasks/vio` | `tasks/vio` | 单目 OpenVINS 适配（可选构建） |
 | `real/io` | `io` | 既有相机/串口驱动，属通信与硬件接入层，保持原样 |
@@ -26,7 +26,7 @@
 - 因此：
   - VIO 只能是单目；`tasks/vio/replay` 强制 `num_cameras == 1`。
   - 装甲识别不能使用 `use_depth_guidance`，深度平面法向校正不可用。
-  - EGO 的深度点云输入不存在；`ego/` 默认不构建，实机运行时固定使用 `planner_backend: astar`。
+  - EGO 的深度点云输入不存在；`tasks/ego/` 默认不构建，实机运行时固定使用 `planner_backend: astar`。
   - 降落改为同一颗相机的 ArUco/AprilTag 单目 PnP（`vision/marker_landing.*`）；旧的 RGB-D H 平台实现已删除。
 - 相机内参、相机-IMU 外参、相机-机体系外参必须来自同一份实机标定，不能分别沿用仿真值。
 - **传感器只有 VIO 和 IMU**：没有 ToF、气压计、深度或下视相机。ESKF 默认关闭 ToF/气压更新，
@@ -71,7 +71,7 @@ ToF / 气压 ────────────────────┘    
                                                              └→ runtime::SingleCameraRuntime 负责以上串联
 ```
 
-`Mission` 仍是唯一设定点产生者：本机构型固定为静态 A* + minimum-snap，再交给 `PositionController`。`ego/` 仅在显式 `-DRM_ENABLE_EGO=ON` 且未来增加深度传感器时才参与。
+`Mission` 仍是唯一设定点产生者：本机构型固定为静态 A* + minimum-snap，再交给 `PositionController`。`tasks/ego/` 仅在显式 `-DRM_ENABLE_EGO=ON` 且未来增加深度传感器时才参与。
 
 ## 构建
 
@@ -164,4 +164,4 @@ if (out.has_attitude) {
 
 ## 许可
 
-`runtime/`、`vision/`、`estimation/`、`planning/`、`control/` 等项目代码沿用根目录 MIT。`ego/` 为可选功能（默认不构建），其 EGO 核心沿用 GPL-3.0（见 `ego/LICENSE` 与 `ego/SOURCE.md`）；第三方模型、OpenVINS、场地 CAD 的授权保持原状。
+`runtime/`、`vision/`、`tasks/estimation/`、`planning/`、`control/` 等项目代码沿用根目录 MIT。`tasks/ego/` 为可选功能（默认不构建），其 EGO 核心沿用 GPL-3.0（见 `tasks/ego/LICENSE` 与 `tasks/ego/SOURCE.md`）；第三方模型、OpenVINS、场地 CAD 的授权保持原状。
