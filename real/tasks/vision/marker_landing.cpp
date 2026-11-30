@@ -53,7 +53,7 @@ std::optional<LandingMeasurement> MarkerLandingDetector::detect(
     bgr, K, D, cfg_.dictionary_id, cfg_.marker_id, static_cast<float>(cfg_.marker_side_m));
   if (!observation) {return std::nullopt;}
 
-  const double distance = cv::norm(observation->translation);
+  const double distance = cv::norm(observation->t_vec);
   if (!std::isfinite(distance) || distance < cfg_.min_distance_m ||
     distance > cfg_.max_distance_m ||
     observation->reprojection_error > cfg_.max_reprojection_error_px) {
@@ -63,14 +63,14 @@ std::optional<LandingMeasurement> MarkerLandingDetector::detect(
   // camera <- marker (OpenCV pose), then body <- marker.
   Eigen::Isometry3d T_camera_marker = Eigen::Isometry3d::Identity();
   cv::Mat R_cv;
-  cv::Rodrigues(observation->rotation, R_cv);
+  cv::Rodrigues(observation->r_vec, R_cv);
   for (int row = 0; row < 3; ++row) {
     for (int col = 0; col < 3; ++col) {
       T_camera_marker.linear()(row, col) = R_cv.at<double>(row, col);
     }
   }
   T_camera_marker.translation() = Vec3(
-    observation->translation[0], observation->translation[1], observation->translation[2]);
+    observation->t_vec[0], observation->t_vec[1], observation->t_vec[2]);
   if (!T_camera_marker.matrix().allFinite()) {return std::nullopt;}
 
   const Eigen::Isometry3d T_body_marker = T_body_camera * T_camera_marker;

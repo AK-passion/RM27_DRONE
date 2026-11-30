@@ -16,15 +16,37 @@ namespace io {
 // Shared UART frame header for both receive and transmit.
 inline constexpr std::array<std::uint8_t, 2> kPacketHeader{'A', 'K'};
 
+enum FlightStatus : std::uint8_t {
+  kFlightReady = 1u << 0,
+  kAirborne = 1u << 1,
+  kLanded = 1u << 2,
+  kFlightFault = 1u << 3,
+  kAttitudeValid = 1u << 4,
+};
+
+enum FlightRequest : std::uint8_t {
+  kVelocityValid = 1u << 0,
+  kYawValid = 1u << 1,
+  kTakeoffRequest = 1u << 2,
+  kLandRequest = 1u << 3,
+};
+
 struct RxPacket {
   std::array<float, 3> angular_velocity_rad_s;
   std::array<float, 3> specific_force_m_s2;
+  // Active rotation from FLU body to the flight controller's Z-up world frame.
+  std::array<float, 4> world_from_body_wxyz;
+  std::uint8_t status_flags;
 };
 
 struct TxPacket {
+  // Linear velocity in the flight controller's world axes after alignment.
   float vx;
   float vy;
   float vz;
+  // Absolute heading in the same world frame, radians, positive about +Z.
+  float yaw_rad = 0.0f;
+  std::uint8_t request_flags = 0;
 };
 
 struct ImuSample {

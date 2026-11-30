@@ -1,4 +1,4 @@
-// Model layout/class mapping follows TongjiSuperPower RM27; see models/SOURCE.md.
+// Model layout/class mapping follows TongjiSuperPower RM27; see real/assets/SOURCE.md.
 #include "tasks/vision/yolo_detector.hpp"
 
 #include <algorithm>

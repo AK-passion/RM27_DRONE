@@ -16,11 +16,11 @@
 
 ## 当前仿真默认模型
 
-默认使用 `models/sim_armor/armor.xml/.bin`：Ultralytics YOLO11n-pose 在实际 Gazebo
+默认使用 `real/assets/sim_armor/armor.xml/.bin`：Ultralytics YOLO11n-pose 在实际 Gazebo
 渲染图上微调并经 NNCF INT8 量化，四类与四个灯条端点，输入 640×640、输出 `[1,16,8400]`。
 预处理采用居中灰色 114 letterbox。旧 RM27 模型仍支持原有 `[1,50,8400]`、38 类和右下补黑，
 两种格式明确分支解码，不混用类别表或预处理。训练来源、数据划分与许可见
-[模型说明](../real/tasks/vision/models/sim_armor/SOURCE.md)。
+[模型说明](../real/assets/sim_armor/SOURCE.md)。
 
 基地任务默认读取 `/drone/attack/image_raw` 和内参，对应固定下倾0.49rad、水平视场1.0rad的
 斜视相机；显式前哨站任务读取原来的`/drone/color/image_raw`。原有前视彩色、左右目、深度图、
@@ -59,7 +59,7 @@ colcon build --symlink-install --packages-select rm_drone_vision \
 
 ## 旧 RM27 对照模型与输出格式
 
-项目包含用户提供的 `yolo11.xml` 和 `yolo11.bin` 的副本，安装到 `rm_drone_vision` 的 `share/models` 下，运行时不依赖原 RM27 目录。来源、SHA-256、原工程许可见 [models/SOURCE.md](../real/tasks/vision/models/SOURCE.md)。
+项目包含用户提供的 `yolo11.xml` 和 `yolo11.bin` 的副本，安装到 `rm_drone_vision` 的 `share/models` 下，运行时不依赖原 RM27 目录。来源、SHA-256、原工程许可见 [models/SOURCE.md](../real/assets/SOURCE.md)。
 
 这是**装甲板专用 YOLO 四关键点模型（YOLO-keypoint）**：网络同时输出框、类别和四个二维关键点。它不是只输出框的普通检测模型，也不是通用人体姿态模型；没有逐点的可见性/置信度通道，不能套用通用人体 pose 解码器。核对依据是 RM27 的 `tasks/auto_aim/yolos/yolo11.hpp` 中 `class_num_=38` 及 `.cpp` 中通道 `42..49` 的四对 XY 解码；本项目模型副本与来源文件哈希一致。XML 中的 `model_type=YOLO` 是通用标签，不能单凭它判断是否包含关键点。
 

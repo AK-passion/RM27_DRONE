@@ -17,9 +17,73 @@
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgcodecs.hpp>
 
+namespace {
+
+void check_hangar_task(const YAML::Node & task)
+{
+  if (!task.IsMap()) {
+    throw std::invalid_argument("Missing hangar_task configuration");
+  }
+  const auto positive = [&task](const char * key) {
+    const auto field = task[key];
+    if (!field.IsDefined() || field.IsNull()) {
+      throw std::invalid_argument(std::string("Set hangar_task.") + key);
+    }
+    const auto value = field.as<double>();
+    if (!std::isfinite(value) || value <= 0.0) {
+      throw std::invalid_argument(std::string("hangar_task.") + key + " must be positive");
+    }
+    return value;
+  };
+
+  const auto rise = positive("takeoff_height_m");
+  const auto retreat = positive("backout_distance_m");
+  const auto distance = positive("outbound_distance_m");
+  const auto hold = positive("outbound_hold_s");
+  positive("marker_enable_radius_m");
+  positive("position_tolerance_m");
+  if (positive("yaw_tolerance_deg") > 180.0) {
+    throw std::invalid_argument("hangar_task.yaw_tolerance_deg must be at most 180");
+  }
+
+  const auto direction = rm_drone::getVec(task, "outbound_direction_xy", {});
+  if (direction.size() != 2) {
+    throw std::invalid_argument("Set hangar_task.outbound_direction_xy to [x, y]");
+  }
+  const auto norm = std::hypot(direction[0], direction[1]);
+  if (!std::isfinite(norm) || norm <= 0.0) {
+    throw std::invalid_argument("hangar_task.outbound_direction_xy must be finite and nonzero");
+  }
+
+  std::cout << "Hangar task parameters valid (no flight commands sent)\n"
+            << "Takeoff relative height: " << rise << " m\n"
+            << "Backout distance: " << retreat << " m\n"
+            << "Outbound displacement from the observation point in hangar XY: ["
+            << (direction[0] / norm) * distance << ", "
+            << (direction[1] / norm) * distance << "] m\n"
+            << "Hold at outbound waypoint: " << hold << " s\n";
+}
+
+}  // namespace
+
 int main(int argc, char **argv)
 {
   const std::string mode = argc > 1 ? argv[1] : "";
+  if (mode == "--check-hangar-task") {
+    if (argc != 3) {
+      std::cerr << "Usage: rm_drone_real --check-hangar-task MAIN_YAML\n";
+      return 1;
+    }
+    try {
+      const auto config = YAML::LoadFile(argv[2]);
+      check_hangar_task(config["hangar_task"]);
+      return 0;
+    } catch (const std::exception & error) {
+      std::cerr << error.what() << '\n';
+      return 1;
+    }
+  }
+
 #ifdef RM_DRONE_LINUX_UART
   if (mode == "--serial" || mode == "--imu") {
     if (argc != 3 && argc != 4) {
@@ -33,6 +97,10 @@ int main(int argc, char **argv)
       const int baud = argc == 3 ? config["baud"].as<int>() : std::stoi(argv[3]);
       io::Serial uart(device, baud, mode == "--imu"
         ? io::Serial::ReceiveMode::imu : io::Serial::ReceiveMode::raw);
+      if (mode == "--imu") {
+        std::cout << "receive_time_ns,gx_rad_s,gy_rad_s,gz_rad_s,ax_m_s2,ay_m_s2,az_m_s2,"
+                     "qw,qx,qy,qz,status_flags\n";
+      }
       while (true) {
         if (mode == "--imu") {
           const auto batch = uart.read_imu();
@@ -40,7 +108,8 @@ int main(int argc, char **argv)
             std::cout << batch.received_at_ns;
             for (float value : packet.angular_velocity_rad_s) std::cout << ',' << value;
             for (float value : packet.specific_force_m_s2) std::cout << ',' << value;
-            std::cout << '\n';
+            for (float value : packet.world_from_body_wxyz) std::cout << ',' << value;
+            std::cout << ',' << static_cast<unsigned>(packet.status_flags) << '\n';
           }
           continue;
         }
@@ -124,16 +193,16 @@ int main(int argc, char **argv)
           image, intrinsics, distortion, dictionary, marker_id, side_m);
         if (!observation || !std::isfinite(observation->reprojection_error) ||
             observation->reprojection_error > max_reprojection_error ||
-            !cv::checkRange(cv::Mat(observation->rotation)) ||
-            !cv::checkRange(cv::Mat(observation->translation))) {
+            !cv::checkRange(cv::Mat(observation->r_vec)) ||
+            !cv::checkRange(cv::Mat(observation->t_vec))) {
           return false;
         }
         cv::Matx33d camera_from_marker_rotation;
-        cv::Rodrigues(observation->rotation, camera_from_marker_rotation);
+        cv::Rodrigues(observation->r_vec, camera_from_marker_rotation);
         const cv::Matx33d marker_from_body_rotation =
           (body_from_camera_rotation * camera_from_marker_rotation).t();
         const cv::Vec3d marker_in_body =
-          body_from_camera_rotation * observation->translation + camera_origin_in_body;
+          body_from_camera_rotation * observation->t_vec + camera_origin_in_body;
         const cv::Vec3d body_in_marker = -(marker_from_body_rotation * marker_in_body);
         cv::Vec3d marker_from_body_rotation_vector;
         cv::Rodrigues(marker_from_body_rotation, marker_from_body_rotation_vector);
@@ -148,11 +217,11 @@ int main(int argc, char **argv)
         std::cout << "No valid marker pose\n";
         return false;
       }
-      std::cout << "camera_from_marker rotation_vector_rad " << pose->rotation
-                << " translation_m " << pose->translation;
+      std::cout << "camera_from_marker rotation_vector_rad " << pose->r_vec
+                << " translation_m " << pose->t_vec;
       if (!extrinsic.empty()) {
         const auto marker_in_body =
-          body_from_camera_rotation * pose->translation + camera_origin_in_body;
+          body_from_camera_rotation * pose->t_vec + camera_origin_in_body;
         std::cout << " marker_in_body_frd_m " << marker_in_body;
       }
       std::cout << '\n';

@@ -9,14 +9,14 @@ namespace landing
 
 struct MarkerPose
 {
-  cv::Vec3d rotation;
-  cv::Vec3d translation;
+  cv::Vec3d r_vec;
+  cv::Vec3d t_vec;
 };
 
 struct MarkerObservation
 {
-  cv::Vec3d rotation;
-  cv::Vec3d translation;
+  cv::Vec3d r_vec;
+  cv::Vec3d t_vec;
   std::vector<cv::Point2f> corners;  // marker image corners, same order as the object square
   double reprojection_error{0.0};
 };

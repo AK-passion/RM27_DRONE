@@ -13,9 +13,9 @@
 | OpenVINS（MSCKF 视觉惯性估计器） | [rpng/open_vins](https://github.com/rpng/open_vins)，Patrick Geneva、Guoquan Huang、Kevin Eckenhoff 及贡献者 | GPL-3.0-or-later | 子模块 `real/tasks/vio/open_vins` |
 | RMUC 2026 场地外观网格 | 模型元数据作者为 pb2025 / ITL_Hero_Shoot。相关工程：[北极熊 rmu_gazebo_simulator](https://github.com/SMBU-PolarBear-Robotics-Team/rmu_gazebo_simulator)、[ITL_Hero_Shoot](https://github.com/qwq9966qwq/ITL_Hero_Shoot) | 随上游模型；北极熊仿真器为 Apache-2.0 | 原文件：`ws/src/rm_field_gazebo/models/rmuc_2026`；分区配色衍生网格：`models/rm_field/meshes/field_*` |
 | 详细能量机关及科技核心几何 | Blackjack200 / Actor&Thinker，[Daedalus](https://github.com/Blackjack200/bevy_robomaster_simulator)，固定提交 `43681255bc5415cdc15797d54fe7478062af42ed` | AGPL-3.0；原始模型及完整许可一并保留，派生几何不按根目录 MIT 重许可 | `ws/src/rm_field_gazebo/models/rm_field/meshes/source/` 及生成的 `energy_*.stl`（不含自制 `energy_ring.stl`、`energy_plinth.stl`），以及 `technology_core*.stl` |
-| YOLO11 权重副本与解码约定 | 直接来源：[abing-coder/RM27](https://github.com/abing-coder/RM27) 的本地副本；相关代码保留 TongjiSuperPower 版权，对应视觉框架参考 [TongjiSuperPower/sp_vision_25](https://github.com/TongjiSuperPower/sp_vision_25) | 随附代码 MIT 许可已保留；权重的原始训练来源及独立授权尚未核实 | `real/tasks/vision/models/`；来源文件、哈希与接入范围见 [SOURCE.md](../real/tasks/vision/models/SOURCE.md) |
+| YOLO11 权重副本与解码约定 | 直接来源：[abing-coder/RM27](https://github.com/abing-coder/RM27) 的本地副本；相关代码保留 TongjiSuperPower 版权，对应视觉框架参考 [TongjiSuperPower/sp_vision_25](https://github.com/TongjiSuperPower/sp_vision_25) | 随附代码 MIT 许可已保留；权重的原始训练来源及独立授权尚未核实 | `real/assets/`；来源文件、哈希与接入范围见 [SOURCE.md](../real/assets/SOURCE.md) |
 
-新增仿真模型基于 Ultralytics v8.3.0 的 YOLO11n-pose（AGPL-3.0）微调，使用 OpenVINO/NNCF 2.19.0（Apache-2.0）量化。权重不按根目录 MIT 重许可，训练与部署文件哈希、完整许可见 [sim_armor/SOURCE.md](../real/tasks/vision/models/sim_armor/SOURCE.md)。OpenVINS 的静止 ZUPT 启动与异步回调修复见 [patches](../patches/README.md)，不修改其上游版权声明。
+新增仿真模型基于 Ultralytics v8.3.0 的 YOLO11n-pose（AGPL-3.0）微调，使用 OpenVINO/NNCF 2.19.0（Apache-2.0）量化。权重不按根目录 MIT 重许可，训练与部署文件哈希、完整许可见 [sim_armor/SOURCE.md](../real/assets/sim_armor/SOURCE.md)。OpenVINS 的静止 ZUPT 启动与异步回调修复见 [patches](../patches/README.md)，不修改其上游版权声明。
 
 OpenVINS 子模块固定提交为 `69488123ed9362dd44b6f28e7f4680abbff1442b`。
 
@@ -58,7 +58,7 @@ OpenVINS 是 GPL-3.0。把本仓库与 OpenVINS 链接后一起分发时，组�
 
 ## 本地 YOLO 模型与解码约定
 
-YOLO11 权重复制自用户提供的本地 RM27 工程，其记录的 origin 为 [abing-coder/RM27](https://github.com/abing-coder/RM27)。来源文件、SHA-256 和随附 MIT 许可见 [models/SOURCE.md](../real/tasks/vision/models/SOURCE.md)。解码类别表和预处理参考该工程中保留 TongjiSuperPower 版权的装甲识别实现；相关开源视觉框架为 [sp_vision_25](https://github.com/TongjiSuperPower/sp_vision_25)。记录本地来源不等于已确认这些权重最初由该团队训练。训练数据来源、训练指标与权重独立授权未在文件中说明；不将其标为本项目自研或已完成实机验证。
+YOLO11 权重复制自用户提供的本地 RM27 工程，其记录的 origin 为 [abing-coder/RM27](https://github.com/abing-coder/RM27)。来源文件、SHA-256 和随附 MIT 许可见 [models/SOURCE.md](../real/assets/SOURCE.md)。解码类别表和预处理参考该工程中保留 TongjiSuperPower 版权的装甲识别实现；相关开源视觉框架为 [sp_vision_25](https://github.com/TongjiSuperPower/sp_vision_25)。记录本地来源不等于已确认这些权重最初由该团队训练。训练数据来源、训练指标与权重独立授权未在文件中说明；不将其标为本项目自研或已完成实机验证。
 
 OpenVINO C++ Runtime 用于执行模型，作为外部依赖安装，项目不包含其源码。
 

@@ -33,15 +33,15 @@ std::optional<MarkerObservation> detect_marker(
     {-half, half, 0}, {half, half, 0}, {half, -half, 0}, {-half, -half, 0}};
   MarkerObservation observation;
   if (!cv::solvePnP(square, corners[found - ids.begin()], intrinsics, distortion,
-      observation.rotation, observation.translation, false, cv::SOLVEPNP_IPPE_SQUARE) ||
-      !cv::checkRange(cv::Mat(observation.rotation)) ||
-      !cv::checkRange(cv::Mat(observation.translation)) || observation.translation[2] <= 0) {
+      observation.r_vec, observation.t_vec, false, cv::SOLVEPNP_IPPE_SQUARE) ||
+      !cv::checkRange(cv::Mat(observation.r_vec)) ||
+      !cv::checkRange(cv::Mat(observation.t_vec)) || observation.t_vec[2] <= 0) {
     return std::nullopt;
   }
   observation.corners = corners[found - ids.begin()];
 
   std::vector<cv::Point2f> projected;
-  cv::projectPoints(square, observation.rotation, observation.translation,
+  cv::projectPoints(square, observation.r_vec, observation.t_vec,
     intrinsics, distortion, projected);
   double error = 0.0;
   for (std::size_t i = 0; i < projected.size() && i < observation.corners.size(); ++i) {
@@ -59,7 +59,7 @@ std::optional<MarkerPose> estimate_marker_pose(
 {
   const auto observation = detect_marker(image, intrinsics, distortion, dictionary, marker_id, side_m);
   if (!observation) {return std::nullopt;}
-  return MarkerPose{observation->rotation, observation->translation};
+  return MarkerPose{observation->r_vec, observation->t_vec};
 }
 
 }  // namespace landing

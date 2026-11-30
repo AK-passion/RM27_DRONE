@@ -6,6 +6,27 @@ serial:
   device: "/dev/ttyS2"
   baud: 115200
 
+# 机库任务参数。null 由你按场地填写，距离单位是米，角度是度。
+# 机库坐标系固定。水平方向 [x, y] 从出库观察点起算。
+hangar_task:
+  takeoff_height_m: null
+  backout_distance_m: null
+  outbound_direction_xy: []
+  outbound_distance_m: null
+  outbound_hold_s: 3.0
+  marker_enable_radius_m: null
+  position_tolerance_m: null
+  yaw_tolerance_deg: null
+  # 此处 odom 指机库固定系，OpenVINS 自己的局部系另行对齐。
+  # 标记中心在机库系中的 XYZ，单位为米。
+  T_aruco2odom: [-1.0, 0.0, 1.0]
+  # 将标记系向量转到机库系。标记 +X、+Y、+Z 分别指向机库 +Y、+Z、+X。
+  R_arcuo2odom:
+    - [0.0, 0.0, 1.0]
+    - [1.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0]
+
+
 # 相机设备、分辨率与墙码诊断标定。
 camera:
   device: "/dev/video0"
@@ -19,6 +40,12 @@ camera:
     - [0., 0., 1.]
   # 镜头畸变系数，按相机标定结果填写。
   distortion_coefficients: [0., 0., 0., 0., 0.]
+
+  # 相机光心在无人机 FLU 机体系中的 XYZ，单位为米，待实测。
+  T_camera2drone: []
+  # 相机光学系到无人机 FLU 机体系的 3×3 旋转矩阵，按行填写，待实测。
+  R_camera2drone: []
+  # 本任务暂以 IMU 为机体原点，并假定 IMU 三轴与机体 FLU 一致。
 
   # 行优先 4×4 相机到机体变换。现有诊断输出沿用 FRD，项目计划改用 FLU，标定前需先统一代码约定。
   # 标定后可按下面的四行填写，tx、ty、tz 的单位是米。
@@ -139,7 +166,7 @@ vision:
   max_reprojection_error: 4.0
   min_distance: 0.2
   max_distance: 8.0
-  yolo_model: real/tasks/vision/models/sim_armor/armor.xml
+  yolo_model: real/assets/sim_armor/armor.xml
   yolo_device: CPU
   yolo_score_threshold: 0.7
   yolo_nms_threshold: 0.3

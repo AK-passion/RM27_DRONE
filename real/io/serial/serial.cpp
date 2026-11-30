@@ -22,8 +22,8 @@ namespace {
 
 class RxDecoder {
  public:
-  // Wire format: AK, six float32 values, CRC16; little-endian.
-  static constexpr std::size_t packet_size = 28;
+  // AK + IMU 6 x f32 + attitude 4 x f32 + status u8 + CRC16.
+  static constexpr std::size_t packet_size = 45;
 
   std::vector<RxPacket> feed(const std::uint8_t *data, std::size_t size) {
     std::vector<RxPacket> decoded;
@@ -48,6 +48,21 @@ class RxDecoder {
         packet.specific_force_m_s2[axis] = read_float(14 + 4 * axis);
         valid &= std::isfinite(packet.angular_velocity_rad_s[axis]) &&
                  std::isfinite(packet.specific_force_m_s2[axis]);
+      }
+      packet.status_flags = bytes_[42];
+      const bool attitude_valid = (packet.status_flags & kAttitudeValid) != 0;
+      double quaternion_norm_squared = 0.0;
+      if (attitude_valid) {
+        for (std::size_t axis = 0; axis < packet.world_from_body_wxyz.size(); ++axis) {
+          const float component = read_float(26 + 4 * axis);
+          packet.world_from_body_wxyz[axis] = component;
+          quaternion_norm_squared += static_cast<double>(component) * component;
+        }
+      }
+      if (!attitude_valid || !std::isfinite(quaternion_norm_squared) ||
+          std::abs(quaternion_norm_squared - 1.0) > 0.02) {
+        packet.world_from_body_wxyz.fill(0.0f);
+        packet.status_flags &= static_cast<std::uint8_t>(~kAttitudeValid);
       }
       if (valid) decoded.push_back(packet);
       used_ = 0;
@@ -197,14 +212,19 @@ Serial::ImuBatch Serial::read_imu()
 void Serial::send(const TxPacket &packet)
 {
   static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
-  const std::array<float, 3> velocity{packet.vx, packet.vy, packet.vz};
-  std::array<std::uint8_t, 16> frame{};
+  if ((packet.request_flags & (kTakeoffRequest | kLandRequest)) ==
+      (kTakeoffRequest | kLandRequest)) {
+    throw std::invalid_argument("Takeoff and land requests are mutually exclusive");
+  }
+  const std::array<float, 4> targets{packet.vx, packet.vy, packet.vz, packet.yaw_rad};
+  // AK + velocity/yaw 4 x f32 + request u8 + CRC16.
+  std::array<std::uint8_t, 21> frame{};
   std::copy(kPacketHeader.begin(), kPacketHeader.end(), frame.begin());
 
   std::size_t offset = kPacketHeader.size();
-  for (const float component : velocity) {
+  for (const float component : targets) {
     if (!std::isfinite(component)) {
-      throw std::invalid_argument("Velocity command must be finite");
+      throw std::invalid_argument("Velocity and yaw targets must be finite");
     }
     std::uint32_t bits;
     std::memcpy(&bits, &component, sizeof(bits));
@@ -213,6 +233,7 @@ void Serial::send(const TxPacket &packet)
     }
   }
 
+  frame[offset++] = packet.request_flags;
   const auto crc = tools::crc16(frame.data(), offset);
   frame[offset] = static_cast<std::uint8_t>(crc);
   frame[offset + 1] = static_cast<std::uint8_t>(crc >> 8);
