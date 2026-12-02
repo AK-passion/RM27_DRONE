@@ -1,9 +1,11 @@
+// 程序入口：按命令行选择配置检查、串口诊断或墙码定位；当前各模式的执行范围见对应分支。
 #ifdef RM_DRONE_LINUX_UART
 #include "io/serial/serial.hpp"
 #endif
 
 #include "io/camera/camera.hpp"
-#include "tasks/landing/marker_pose.hpp"
+#include "tasks/localization/marker_pose.hpp"
+#include "tasks/mission/mission.hpp"
 #include "tasks/vision/camera_calibration.hpp"
 #include "tools/config.hpp"
 
@@ -17,58 +19,10 @@
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgcodecs.hpp>
 
-namespace {
-
-void check_hangar_task(const YAML::Node & task)
-{
-  if (!task.IsMap()) {
-    throw std::invalid_argument("Missing hangar_task configuration");
-  }
-  const auto positive = [&task](const char * key) {
-    const auto field = task[key];
-    if (!field.IsDefined() || field.IsNull()) {
-      throw std::invalid_argument(std::string("Set hangar_task.") + key);
-    }
-    const auto value = field.as<double>();
-    if (!std::isfinite(value) || value <= 0.0) {
-      throw std::invalid_argument(std::string("hangar_task.") + key + " must be positive");
-    }
-    return value;
-  };
-
-  const auto rise = positive("takeoff_height_m");
-  const auto retreat = positive("backout_distance_m");
-  const auto distance = positive("outbound_distance_m");
-  const auto hold = positive("outbound_hold_s");
-  positive("marker_enable_radius_m");
-  positive("position_tolerance_m");
-  if (positive("yaw_tolerance_deg") > 180.0) {
-    throw std::invalid_argument("hangar_task.yaw_tolerance_deg must be at most 180");
-  }
-
-  const auto direction = rm_drone::getVec(task, "outbound_direction_xy", {});
-  if (direction.size() != 2) {
-    throw std::invalid_argument("Set hangar_task.outbound_direction_xy to [x, y]");
-  }
-  const auto norm = std::hypot(direction[0], direction[1]);
-  if (!std::isfinite(norm) || norm <= 0.0) {
-    throw std::invalid_argument("hangar_task.outbound_direction_xy must be finite and nonzero");
-  }
-
-  std::cout << "Hangar task parameters valid (no flight commands sent)\n"
-            << "Takeoff relative height: " << rise << " m\n"
-            << "Backout distance: " << retreat << " m\n"
-            << "Outbound displacement from the observation point in hangar XY: ["
-            << (direction[0] / norm) * distance << ", "
-            << (direction[1] / norm) * distance << "] m\n"
-            << "Hold at outbound waypoint: " << hold << " s\n";
-}
-
-}  // namespace
-
 int main(int argc, char **argv)
 {
   const std::string mode = argc > 1 ? argv[1] : "";
+  // 这个入口只读取并校验 hangar_task 配置，输出结果后退出。
   if (mode == "--check-hangar-task") {
     if (argc != 3) {
       std::cerr << "Usage: rm_drone_real --check-hangar-task MAIN_YAML\n";
@@ -76,7 +30,14 @@ int main(int argc, char **argv)
     }
     try {
       const auto config = YAML::LoadFile(argv[2]);
-      check_hangar_task(config["hangar_task"]);
+      const auto task = mission::load_config(config["hangar_task"]);
+      std::cout << "Hangar task parameters valid (no flight commands sent)\n"
+                << "Takeoff relative height: " << task.takeoff_height_m << " m\n"
+                << "Backout distance: " << task.backout_distance_m << " m\n"
+                << "Outbound displacement from the observation point in hangar XY: ["
+                << task.outbound_displacement_xy_m[0] << ", "
+                << task.outbound_displacement_xy_m[1] << "] m\n"
+                << "Hold at outbound waypoint: " << task.outbound_hold_s << " s\n";
       return 0;
     } catch (const std::exception & error) {
       std::cerr << error.what() << '\n';

@@ -1,4 +1,5 @@
-#include "tasks/landing/marker_pose.hpp"
+// 单目墙码定位：已知码边长和相机内参后，用角点求解标记相对相机的位姿。
+#include "tasks/localization/marker_pose.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -12,6 +12,6 @@
 1. 相机内参和畸变（Kalibr `--bag`，固定焦距/主点是否放开要记录）。
 2. 相机-IMU 外参与时间偏移（Kalibr `camera-imu`，至少覆盖三个轴旋转）。
 3. 深度相机到彩色相机、相机到机体系（`real/configs/main.yaml` 的 `T_body_from_camera`）。
-4. 用实际起飞/悬停/平移/旋转数据回放，检查 VIO 与 ESKF 对齐、尺度、漂移和 ToF 高度。
+4. 用实测运动数据检查 VIO 的尺度和漂移。
 
 `real/configs/main.yaml` 的 `openvins_config` 指向本目录配置。

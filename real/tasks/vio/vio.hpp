@@ -1,3 +1,4 @@
+// VIO 适配接口：同一个 VioManager 持续接收 IMU 和图像，保留历次运动状态。
 #pragma once
 
 #include "io/serial/serial.hpp"

@@ -1,3 +1,4 @@
+// 降落观测接口：封装墙码检测、观测质量筛选和坐标转换，供任务侧使用。
 #pragma once
 // Monocular landing feedback from a single ArUco/AprilTag marker on the pad.
 // The camera is the same fixed oblique color camera used for VIO and armor

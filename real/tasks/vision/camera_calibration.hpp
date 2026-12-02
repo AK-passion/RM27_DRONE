@@ -1,3 +1,4 @@
+// 相机标定接口：集中读取内参、畸变和安装外参，坐标转换前应确认矩阵方向。
 #pragma once
 #include <yaml-cpp/yaml.h>
 // Loads real/configs/main.yaml (camera section). One physical color camera

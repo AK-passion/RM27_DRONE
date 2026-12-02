@@ -1,3 +1,4 @@
+// B 样条轨迹工具：保存轨迹表示并提供求值和导数，用于获取随时间变化的状态。
 #pragma once
 // Generic B-spline validation/evaluation for in-process LocalTrajectory data.
 // The mission remains the only setpoint publisher; this class only accepts a

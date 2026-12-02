@@ -1,3 +1,4 @@
+// 墙码位姿接口：r_vec 是 Rodrigues 旋转向量，t_vec 是平移；结果表示标记坐标到相机坐标的变换。
 #pragma once
 
 #include <optional>

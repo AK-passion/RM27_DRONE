@@ -1,3 +1,4 @@
+// 公共数据结构：模块通过这些普通 C++ 数据交换结果，字段的坐标系和单位以各结构说明为准。
 #pragma once
 // Plain in-process data types shared by the non-ROS modules under real/.
 // ROS messages (std_msgs/Header, geometry_msgs, ...) are intentionally not used:

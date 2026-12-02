@@ -1,3 +1,4 @@
+// 位姿历史缓存：按图像时间查找并插值位姿；新端短时查询使用最新位姿，不做运动预测。
 #pragma once
 // Bounded odometry history for image-time pose lookup. The ROS nodes interpolated
 // odometry at the camera timestamp instead of using the newest pose; this keeps

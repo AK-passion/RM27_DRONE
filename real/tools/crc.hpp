@@ -1,3 +1,4 @@
+// 串口校验工具：收发双方必须使用相同 CRC 参数、覆盖字节范围和字节顺序。
 #pragma once
 
 #include <cstddef>

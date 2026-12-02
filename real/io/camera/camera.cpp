@@ -1,3 +1,4 @@
+// 采集实现：只保留最新帧以限制延迟，采集线程的异常在读取端重新抛出。
 #include "io/camera/camera.hpp"
 
 #include <stdexcept>

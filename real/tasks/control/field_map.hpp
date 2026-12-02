@@ -1,3 +1,4 @@
+// 静态场地模型：读取场地几何并提供边界、障碍和碰撞判断，供地图规划使用。
 #pragma once
 // 场地地图（由 rm_field_gazebo/scripts/gen_official_field.py 生成的 field_map_official.yaml）：
 // 轴对齐障碍物盒、可攻击目标、机库位姿。规划、估计（地形高度）、任务、裁判模拟共用。

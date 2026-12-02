@@ -1,3 +1,4 @@
+// 通信联调入口：显示飞控回传数据，同时发送循环测试值；实际请求标志见 send 调用。
 #include "io/serial/serial.hpp"
 
 #include <chrono>

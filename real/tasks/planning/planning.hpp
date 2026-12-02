@@ -1,3 +1,4 @@
+// 规划接口：包含占据栅格、A* 路径搜索和 minimum-snap 轨迹；轨迹可按时间取位置、速度和加速度。
 #pragma once
 // 规划基础库：3D 占据栅格（由场地地图膨胀生成）、A*、视线简化、minimum-snap 轨迹
 #include <cstdint>

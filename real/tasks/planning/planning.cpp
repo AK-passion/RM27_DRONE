@@ -1,3 +1,4 @@
+// 规划实现：几何路径决定经过哪里，轨迹时间分配和约束检查决定如何运动。
 #include "tasks/planning/planning.hpp"
 
 #include <cmath>

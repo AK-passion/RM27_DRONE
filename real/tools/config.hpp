@@ -1,3 +1,4 @@
+// 配置辅助函数：封装 YAML 数值、向量等读取，供模块配置加载函数复用。
 #pragma once
 // Small helpers for the plain-YAML configuration files under real/configs/.
 #include <string>

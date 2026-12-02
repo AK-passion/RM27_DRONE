@@ -1,3 +1,4 @@
+// 线程安全 FIFO：push 超出容量时丢最旧数据；pop 无数据时等待，close 会唤醒等待者。
 #pragma once
 
 #include <condition_variable>

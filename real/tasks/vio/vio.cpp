@@ -1,3 +1,4 @@
+// 把项目数据转换为 OpenVINS 输入。时间从纳秒转秒；图像必须为单通道 8 位灰度。
 #include "tasks/vio/vio.hpp"
 #include "core/VioManager.h"
 #include "state/State.h"

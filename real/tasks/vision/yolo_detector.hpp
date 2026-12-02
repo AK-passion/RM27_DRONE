@@ -1,3 +1,4 @@
+// YOLO 推理接口：负责加载模型并调用推理，模型输出由解码逻辑转换成检测结果。
 #pragma once
 
 #include <array>

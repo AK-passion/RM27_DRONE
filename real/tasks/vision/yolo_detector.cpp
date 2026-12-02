@@ -1,3 +1,4 @@
+// YOLO 后端实现：可用能力由构建时的 OpenVINO 支持和运行配置决定。
 #include "tasks/vision/yolo_detector.hpp"
 
 #include <algorithm>

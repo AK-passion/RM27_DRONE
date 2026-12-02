@@ -1,3 +1,4 @@
+// 相机接口：后台线程采集，read_frame 等待并取走最新一帧；帧携带主机单调时钟时间。
 #pragma once
 
 #include <chrono>

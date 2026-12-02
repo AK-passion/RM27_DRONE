@@ -1,4 +1,5 @@
-#include "tasks/vision/marker_landing.hpp"
+// 降落观测处理：距离和重投影误差门限用于筛除不可靠观测。
+#include "tasks/localization/marker_landing.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,7 +9,7 @@
 
 #include "tools/config.hpp"
 #include "tools/math_utils.hpp"
-#include "tasks/landing/marker_pose.hpp"
+#include "tasks/localization/marker_pose.hpp"
 
 namespace rm_drone
 {

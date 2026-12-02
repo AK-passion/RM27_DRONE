@@ -1,3 +1,4 @@
+// 公共数学工具：提供模块复用的旋转、向量等运算。
 #pragma once
 
 #include <cmath>

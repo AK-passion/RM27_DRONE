@@ -1,3 +1,4 @@
+// 模型输出解码：将网络张量解释为候选检测，再按阈值和重叠关系筛选。
 // Model layout/class mapping follows TongjiSuperPower RM27; see real/assets/SOURCE.md.
 #include "tasks/vision/yolo_detector.hpp"
 

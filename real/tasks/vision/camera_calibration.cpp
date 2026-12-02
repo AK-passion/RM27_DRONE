@@ -1,3 +1,4 @@
+// 标定读取实现：配置中的相机参数用于图像投影及相机与机体间的转换。
 #include "tasks/vision/camera_calibration.hpp"
 
 #include "tools/config.hpp"

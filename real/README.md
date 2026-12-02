@@ -7,14 +7,11 @@
 | 原 ROS 包 / 节点 | 实机模块 | 说明 |
 |---|---|---|
 | `rm_drone_control/include/*` | `control/` | 场地地图、故障策略、数学工具 |
-| `rm_drone_control/src/position_controller_node.cpp` | `control/position_controller.*` | 位置控制律 → 姿态 + 推力 |
-| `rm_drone_estimator/src/eskf_node.cpp` | `tasks/estimation/eskf.*` | ESKF、VIO 对齐、ToF/气压/视觉地标/降落校正 |
 | `rm_drone_planner/src/planning.cpp` | `planning/planning.*` | 占据栅格、A*、minimum-snap |
-| `rm_drone_planner/src/mission_node.cpp` | `planning/mission.*` | 起飞、巡航、搜索、冲击、撤离、返航、降落状态机 |
+| `tasks/mission/mission.*` | 实机任务 | 起飞、巡航、搜索、返航、降落状态机，飞行主循环待接入 |
 | `rm_drone_vision/src/yolo_*.cpp` | `vision/yolo_*` | OpenVINO YOLO11 解码与推理 |
 | `rm_drone_vision/src/armor_detector_node.cpp` | `vision/armor_detector.*` | 灯条/关键点 → PnP → map 位姿、深度平面校正 |
 | `rm_drone_vision/src/landing_detector_node.cpp` | `vision/marker_landing.*` | 改为单目 ArUco/AprilTag PnP 降落反馈（原下视 RGB-D H 平台实现已移除） |
-| `rm_ego_planner/*` | `tasks/ego/` | 保留为可选模块（默认不构建）；本机无深度，运行时使用静态 A* |
 | `runtime/` | `runtime/` | 单相机进程内运行时 |
 | `real/tasks/vio` | `tasks/vio` | 单目 OpenVINS 适配（可选构建） |
 | `real/io` | `io` | 既有相机/串口驱动，属通信与硬件接入层，保持原样 |
@@ -26,11 +23,9 @@
 - 因此：
   - VIO 只能是单目；`tasks/vio/replay` 强制 `num_cameras == 1`。
   - 装甲识别不能使用 `use_depth_guidance`，深度平面法向校正不可用。
-  - EGO 的深度点云输入不存在；`tasks/ego/` 默认不构建，实机运行时固定使用 `planner_backend: astar`。
   - 降落改为同一颗相机的 ArUco/AprilTag 单目 PnP（`vision/marker_landing.*`）；旧的 RGB-D H 平台实现已删除。
 - 相机内参、相机-IMU 外参、相机-机体系外参必须来自同一份实机标定，不能分别沿用仿真值。
-- **传感器只有 VIO 和 IMU**：没有 ToF、气压计、深度或下视相机。ESKF 默认关闭 ToF/气压更新，
-  `EstimatorStatus::tof_ok` 会一直是 false，任务和控制器都不依赖它。
+- **传感器只有 VIO 和 IMU**：没有 ToF、气压计、深度或下视相机。
 
 ### 只有 VIO + IMU 的定位边界
 
@@ -59,19 +54,7 @@
 
 ## 数据流
 
-```text
-IMU ──────────────────────────┐
-单目彩色相机 ├→ 灰度 → VIO ────┼→ estimation::Eskf ──→ OdometrySample / EstimatorStatus
-             ├→ 彩色 → ArmorDetector → ArmorDetectionArray ──┤
-             └→ 彩色 → MarkerLanding → LandingMeasurement ───┤
-ToF / 气压 ────────────────────┘                             │
-                                                             ├→ planning::Mission（静态 A*）
-                                                             │        ↓
-                                                             │  control::PositionController ──→ AttitudeTarget
-                                                             └→ runtime::SingleCameraRuntime 负责以上串联
-```
-
-`Mission` 仍是唯一设定点产生者：本机构型固定为静态 A* + minimum-snap，再交给 `PositionController`。`tasks/ego/` 仅在显式 `-DRM_ENABLE_EGO=ON` 且未来增加深度传感器时才参与。
+相机和 IMU 输入 OpenVINS，输出局部位姿。ArUco 单独输出标记相对位姿。实机任务状态机和规划模块尚未接入主程序的飞行循环。
 
 ## 构建
 
@@ -107,40 +90,11 @@ cmake -S real -B real/build -DRM_ENABLE_OPENVINO=OFF -DRM_ENABLE_VIO=OFF
 
 ## 配置
 
-- `configs/main.yaml`：控制、估计、任务、视觉、降落、运行时的全部参数（`control:` / `estimator:` / `mission:` / `vision:` / `runtime:`）。
 - `tasks/planning/field_map_official.yaml`：2027 场地地图（障碍、禁区、装甲目标、机库、地形三角面）。
 - `configs/main.yaml`：**同一颗单目彩色相机**的内参、畸变、`T_body_from_camera`、`T_imu_from_camera`；实机必须重新标定。
 - `tasks/vio/calibration/mono/`：单目 OpenVINS 模板配置；实机用 Kalibr 结果替换。
 
 路径默认相对仓库根目录；实机可改为绝对路径。
-
-## 运行时
-
-`runtime::SingleCameraRuntime` 把单目 VIO、装甲识别、ArUco 降落、ESKF、任务（静态 A*）和位置控制串成一个进程内对象；通信仍由宿主负责。
-
-```cpp
-#include "runtime/single_camera_runtime.hpp"
-
-rm_drone::SingleCameraRuntime runtime("real/configs/main.yaml");
-
-// 通信/遥控/裁判线程（需与 step 串行化）：
-runtime.onImu(imu);                 // 500 Hz，时间戳与相机同源
-runtime.onReferee(referee);
-runtime.onGrounded(grounded);
-runtime.requestStart();             // 手动起飞；也可 main.yaml auto_start=true
-// 本机没有 ToF/气压计；runtime.onTof()/onBarometer() 保留但不要调用。
-
-// 相机线程/循环：把彩色帧和采集时刻交给运行时
-runtime.onFrame(color_bgr, capture_stamp_s);
-
-// 50 Hz 控制循环：
-const auto out = runtime.step(now_s);
-if (out.has_attitude) {
-  // out.attitude 交给 PX4/串口通信层
-}
-```
-
-**线程约定**：所有方法应由同一线程调用，或由宿主持锁串行化。`onFrame` 只拷贝图像，VIO/装甲/降落都在 `step()` 内执行，这样 IMU 会先喂到曝光时刻再处理图像。
 
 ## 接口约定
 
@@ -157,11 +111,10 @@ if (out.has_attitude) {
 - 标定同一颗单目彩色相机：内参/畸变、`T_imu_from_camera`、`T_body_from_camera`；固定斜下视安装角度必须实测。
 - 在降落平台放置已知尺寸的 ArUco/AprilTag，测量 `landing_marker_side_m`、`landing_marker_id`、`landing_marker_offset_m`，并确认降落末段仍能看到标记。
 - 装甲识别关闭深度引导（没有深度）；YOLO 的颜色/类别和 `enemy_color` 按实机重新验证。
-- 用机载数据重跑单目 VIO、ESKF 对齐、装甲 PnP、ArUco 降落和静态 A* 规划延迟测试。
 - 替换 `configs/main.yaml` 中的质量、推力上限、速度/加速度/刹车限制。
 - 接入飞控后验证：offboard 心跳、解锁/上锁确认、失控保护、低电量与遥控接管。
 - 实机通信、裁判协议、机库/充换电、图传均不在本目录范围内。
 
 ## 许可
 
-`runtime/`、`vision/`、`tasks/estimation/`、`planning/`、`control/` 等项目代码沿用根目录 MIT。`tasks/ego/` 为可选功能（默认不构建），其 EGO 核心沿用 GPL-3.0（见 `tasks/ego/LICENSE` 与 `tasks/ego/SOURCE.md`）；第三方模型、OpenVINS、场地 CAD 的授权保持原状。
+`runtime/`、`vision/`、`tasks/localization/`、`planning/`、`control/` 等项目代码沿用根目录 MIT。第三方模型、OpenVINS、场地 CAD 的授权保持原状。

@@ -1,3 +1,4 @@
+// 装甲板检测接口：配置检测后端、物理尺寸和筛选条件，对外返回装甲板观测。
 #pragma once
 // 装甲识别（纯 C++17）：YOLO11 关键点 / 传统灯条配对 -> 共用 PnP（IPPE）、深度修正与 map 坐标转换。
 // 移植自 ws/src/rm_drone_vision/src/armor_detector_node.cpp，去掉 ROS 通信、工作线程、预览窗口、

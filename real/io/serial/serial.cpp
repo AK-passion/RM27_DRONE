@@ -1,3 +1,4 @@
+// 串口实现：字节流先按 AK 帧头和 CRC16 校验再解码，发送端显式编码各字段。
 #include "io/serial/serial.hpp"
 
 #include "tools/crc.hpp"

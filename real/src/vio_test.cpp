@@ -1,3 +1,4 @@
+// VIO 联调入口：相机和串口 IMU 输入 OpenVINS，将估计结果及处理统计写到终端。
 #include "io/camera/camera.hpp"
 #include "io/serial/serial.hpp"
 #include "tasks/vio/vio.hpp"
