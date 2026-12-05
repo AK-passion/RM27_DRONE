@@ -210,6 +210,14 @@ Serial::ImuBatch Serial::read_imu()
   return std::move(*batch);
 }
 
+Serial::ImuBatch Serial::read_imu_for(std::chrono::milliseconds timeout)
+{
+  if (mode_ != ReceiveMode::imu) throw std::logic_error("IMU read requires IMU mode");
+  auto batch = pending_batches_.pop_for(timeout);
+  if (!batch) throw std::runtime_error("No valid IMU packet before timeout");
+  return std::move(*batch);
+}
+
 void Serial::send(const TxPacket &packet)
 {
   static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);

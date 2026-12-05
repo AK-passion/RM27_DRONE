@@ -1,5 +1,153 @@
-# vio_test 使用的单目 OpenVINS 配置，路径相对于本文件。
-openvins_config: ../tasks/vio/calibration/mono/estimator_config.yaml
+# OpenVINS 参数。相机和 IMU 标定值目前沿用模板，实测后在这里替换。
+vio:
+  verbosity: "INFO"
+
+  use_fej: true
+  integration: "rk4"
+  use_stereo: false
+  max_cameras: 1
+
+  calib_cam_extrinsics: false
+  calib_cam_intrinsics: false
+  calib_cam_timeoffset: false
+  calib_imu_intrinsics: false
+  calib_imu_g_sensitivity: false
+
+  # 滤波器保留的历史相机位姿数量上限。
+  max_clones: 11
+  max_slam: 40
+  max_slam_in_update: 25
+  max_msckf_in_update: 40
+  dt_slam_delay: 1
+
+  # 重力加速度，单位 m/s²。
+  gravity_mag: 9.81
+
+  feat_rep_msckf: "GLOBAL_3D"
+  feat_rep_slam: "ANCHORED_MSCKF_INVERSE_DEPTH"
+  feat_rep_aruco: "ANCHORED_MSCKF_INVERSE_DEPTH"
+
+  # 停在机库里时用 ZUPT 完成静止初始化（不需要等待起飞时的“急动”）
+  try_zupt: true
+  zupt_chi2_multipler: 1
+  zupt_max_velocity: 0.1
+  zupt_noise_multiplier: 10
+  zupt_max_disparity: 0.0
+  zupt_only_at_beginning: true
+
+  # 初始化使用的观测窗口，单位秒。
+  init_window_time: 1.0
+  init_imu_thresh: 4.0
+  init_max_disparity: 3.0
+  init_max_features: 120
+
+  init_dyn_use: false
+  init_dyn_mle_opt_calib: false
+  init_dyn_mle_max_iter: 50
+  init_dyn_mle_max_time: 0.05
+  init_dyn_mle_max_threads: 4
+  init_dyn_num_pose: 6
+  init_dyn_min_deg: 10.0
+  init_dyn_inflation_ori: 10
+  init_dyn_inflation_vel: 100
+  init_dyn_inflation_bg: 10
+  init_dyn_inflation_ba: 100
+  init_dyn_min_rec_cond: 1e-12
+  init_dyn_bias_g: [ 0.0, 0.0, 0.0 ]
+  init_dyn_bias_a: [ 0.0, 0.0, 0.0 ]
+
+  # 是否记录 OpenVINS 内部耗时。
+  record_timing_information: false
+  record_timing_filepath: "/tmp/traj_timing.txt"
+
+  # 是否保存 OpenVINS 完整状态。
+  save_total_state: false
+  filepath_est: "/tmp/ov_estimate.txt"
+  filepath_std: "/tmp/ov_estimate_std.txt"
+  filepath_gt: "/tmp/ov_groundtruth.txt"
+
+  # 用 KLT 光流跟踪特征。
+  use_klt: true
+  # 每张图像跟踪的特征点目标数量。
+  num_pts: 150
+  fast_threshold: 15
+  grid_x: 5
+  grid_y: 4
+  min_px_dist: 12
+  knn_ratio: 0.70
+  track_frequency: 31.0
+  downsample_cameras: false
+  num_opencv_threads: 2
+  histogram_method: "NONE"
+
+  use_aruco: false
+  num_aruco: 1024
+  downsize_aruco: true
+
+  up_msckf_sigma_px: 1
+  up_msckf_chi2_multipler: 1
+  up_slam_sigma_px: 1
+  up_slam_chi2_multipler: 1
+  up_aruco_sigma_px: 1
+  up_aruco_chi2_multipler: 1
+
+  use_mask: false
+
+  # 相机标定。T_imu_cam 将相机坐标转换到 IMU 坐标，平移单位为米。
+  cam0:
+    T_imu_cam: # R_CtoI, p_CinI
+      - [0.000000000, -0.605186406, 0.796083799, 0.045000000]
+      - [-1.000000000, 0.000000000, 0.000000000, 0.025000000]
+      - [0.000000000, -0.796083799, -0.605186406, 0.008000000]
+      - [0.000000000, 0.000000000, 0.000000000, 1.000000000]
+    cam_overlaps: []
+    camera_model: pinhole
+    # 畸变系数顺序由 distortion_model 决定。
+    distortion_coeffs: [0.0, 0.0, 0.0, 0.0]
+    distortion_model: radtan
+    # 内参顺序为 [fx, fy, cx, cy]，单位为像素。
+    intrinsics: [310.7887, 310.7887, 320.50, 240.50]
+    # 标定分辨率 [宽, 高]，须与 camera 的采集分辨率一致。
+    resolution: [640, 480]
+    rostopic: /camera/image_raw  # replaced by the host's mono color stream; offline replay uses cam0/data
+
+  # IMU 标定。噪声密度、随机游走和采样频率按设备实测填写。
+  imu0:
+    T_i_b:
+      - [1.0, 0.0, 0.0, 0.0]
+      - [0.0, 1.0, 0.0, 0.0]
+      - [0.0, 0.0, 1.0, 0.0]
+      - [0.0, 0.0, 0.0, 1.0]
+    accelerometer_noise_density: 1.5000e-02
+    accelerometer_random_walk: 6.0000e-04
+    gyroscope_noise_density: 1.5000e-03
+    gyroscope_random_walk: 3.0000e-05
+    rostopic: /drone/imu
+    # IMU 时间偏移，单位秒。
+    time_offset: 0.0
+    # 标定时的 IMU 采样频率，单位 Hz。
+    update_rate: 500.0
+    model: "kalibr"
+    Tw:
+      - [ 1.0, 0.0, 0.0 ]
+      - [ 0.0, 1.0, 0.0 ]
+      - [ 0.0, 0.0, 1.0 ]
+    R_IMUtoGYRO:
+      - [ 1.0, 0.0, 0.0 ]
+      - [ 0.0, 1.0, 0.0 ]
+      - [ 0.0, 0.0, 1.0 ]
+    Ta:
+      - [ 1.0, 0.0, 0.0 ]
+      - [ 0.0, 1.0, 0.0 ]
+      - [ 0.0, 0.0, 1.0 ]
+    R_IMUtoACC:
+      - [ 1.0, 0.0, 0.0 ]
+      - [ 0.0, 1.0, 0.0 ]
+      - [ 0.0, 0.0, 1.0 ]
+    Tg:
+      - [ 0.0, 0.0, 0.0 ]
+      - [ 0.0, 0.0, 0.0 ]
+      - [ 0.0, 0.0, 0.0 ]
 
 # 串口诊断、serial_test 和 vio_test 使用。
 serial:

@@ -4,109 +4,201 @@
 #include "tasks/vio/vio.hpp"
 
 #include "core/VioManager.h"
-#include "utils/opencv_yaml_parse.h"
+#include "tasks/vio/config.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
+#include <opencv2/core/utility.hpp>
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
 
+namespace {
+namespace fs = std::filesystem;
+
+constexpr const char *keys =
+  "{help h usage ? |                       | Show command-line help }"
+  "{@config-path   | real/configs/main.yaml | YAML configuration path }"
+  "{@output-csv    | vio.csv                | Trajectory output path }";
+
+// 加载 OpenVINS，并按图像时间戳和标定的时间偏移读取 IMU 数据。
+class VioEstimator {
+ public:
+  VioEstimator(const fs::path &config_dir, const YAML::Node &config,
+               int width, int height)
+      : VioEstimator(vio::load_options(config, config_dir, width, height)) {}
+
+  std::optional<vio::Estimate> update(const io::Camera::Frame &frame, io::Serial &serial)
+  {
+    const auto frame_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      frame.received_at.time_since_epoch()).count();
+    const double imu_cutoff_s = frame_ns * 1e-9 + camera_imu_offset_;
+    while (last_imu_ns < 0 || last_imu_ns * 1e-9 <= imu_cutoff_s) {
+      const auto batch = serial.read_imu_for(std::chrono::milliseconds(2000));
+      if (batch.received_at_ns <= last_imu_ns) {
+        skipped_packets += batch.packets.size();
+        continue;
+      }
+      // 串口包没有独立的采样时间戳。同一批只使用最后一个样本，
+      // 避免给多个样本赋同一时间，也不猜测采样间隔。
+      skipped_packets += batch.packets.size() - 1;
+      const auto &packet = batch.packets.back();
+      io::ImuSample sample{};
+      sample.timestamp_ns = batch.received_at_ns;
+      std::copy(packet.angular_velocity_rad_s.begin(), packet.angular_velocity_rad_s.end(),
+        sample.angular_velocity_rad_s.begin());
+      std::copy(packet.specific_force_m_s2.begin(), packet.specific_force_m_s2.end(),
+        sample.specific_force_m_s2.begin());
+      vio::feed_imu(manager_, sample);
+      ++imu_samples;
+      if (last_imu_ns >= 0) {
+        max_imu_gap_s = std::max(max_imu_gap_s, (sample.timestamp_ns - last_imu_ns) * 1e-9);
+      }
+      last_imu_ns = sample.timestamp_ns;
+    }
+
+    const auto processing_started = std::chrono::steady_clock::now();
+    cv::Mat gray = frame.image;
+    if (gray.type() != CV_8UC1) cv::cvtColor(frame.image, gray, cv::COLOR_BGR2GRAY);
+    auto estimate = vio::feed_frame(manager_, frame_ns, gray);
+    if (estimate && (!estimate->position_in_local_m.allFinite() ||
+        !estimate->velocity_in_local_m_s.allFinite() ||
+        !estimate->local_to_imu_rotation.allFinite())) {
+      throw std::runtime_error("OpenVINS returned a non-finite estimate");
+    }
+    processing_ms = std::chrono::duration<double, std::milli>(
+      std::chrono::steady_clock::now() - processing_started).count();
+    return estimate;
+  }
+
+  std::size_t imu_samples = 0, skipped_packets = 0;
+  double processing_ms = 0.0, max_imu_gap_s = 0.0;
+
+ private:
+  explicit VioEstimator(ov_msckf::VioManagerOptions options)
+      : camera_imu_offset_(options.calib_camimu_dt), manager_(options) {}
+
+  double camera_imu_offset_;
+  ov_msckf::VioManager manager_;
+  std::int64_t last_imu_ns = -1;
+};
+
+// 将轨迹写入 CSV，并定期报告图像、IMU 和 VIO 输出频率。
+class VioRecorder {
+ public:
+  explicit VioRecorder(const fs::path &output_path) : log(output_path)
+  {
+    if (!log) throw std::runtime_error("Cannot open trajectory CSV");
+    const char *header = "camera_time_s,px_m,py_m,pz_m,qw,qx,qy,qz,vx_m_s,vy_m_s,vz_m_s,"
+                 "frame_processing_ms,estimate_interval_s,max_imu_gap_s,skipped_packets_total,camera_age_ms\n";
+    std::cout << header;
+    log << header << std::fixed << std::setprecision(9);
+    std::cerr << "Waiting for OpenVINS initialization. Keep the camera in a textured scene.\n";
+    std::cout << std::fixed << std::setprecision(9);
+  }
+
+  void record(const io::Camera::Frame &frame, const std::optional<vio::Estimate> &estimate,
+              VioEstimator &vio)
+  {
+    ++frames;
+    if (estimate) ++estimates;
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsed = std::chrono::duration<double>(now - last_report).count();
+    if (elapsed >= 1.0) {
+      std::cerr << (estimate ? "VIO tracking" : "Waiting for valid VIO estimate")
+                << " | camera processed Hz=" << (frames - interval_frames) / elapsed
+                << " | IMU fed Hz=" << (vio.imu_samples - interval_imu) / elapsed
+                << " | estimates Hz=" << (estimates - interval_estimates) / elapsed
+                << " | skipped IMU packets=" << vio.skipped_packets << '\n';
+      last_report = now;
+      interval_frames = frames;
+      interval_imu = vio.imu_samples;
+      interval_estimates = estimates;
+    }
+    if (!estimate) return;
+    const double estimate_interval_s = previous_estimate_s == 0.0 ? 0.0 :
+      estimate->camera_time_s - previous_estimate_s;
+    previous_estimate_s = estimate->camera_time_s;
+
+    const auto &p = estimate->position_in_local_m;
+    const auto &v = estimate->velocity_in_local_m_s;
+    const Eigen::Quaterniond q(estimate->local_to_imu_rotation);
+    // 按 OpenVINS 约定，四元数将 VIO 局部坐标系的向量转到 IMU 坐标系。
+    const double camera_age_ms =
+      std::chrono::duration<double, std::milli>(now - frame.received_at).count();
+    auto write_row = [&](std::ostream &out) {
+      out << estimate->camera_time_s << ',' << p.x() << ',' << p.y() << ',' << p.z()
+          << ',' << q.w() << ',' << q.x() << ',' << q.y() << ',' << q.z()
+          << ',' << v.x() << ',' << v.y() << ',' << v.z()
+          << ',' << vio.processing_ms << ',' << estimate_interval_s
+          << ',' << vio.max_imu_gap_s << ',' << vio.skipped_packets << ',' << camera_age_ms
+          << '\n' << std::flush;
+    };
+    write_row(std::cout);
+    write_row(log);
+    if (!log) throw std::runtime_error("Trajectory CSV write failed");
+    vio.max_imu_gap_s = 0.0;
+  }
+
+ private:
+  std::ofstream log;
+  std::size_t frames = 0, estimates = 0;
+  std::size_t interval_frames = 0, interval_estimates = 0, interval_imu = 0;
+  double previous_estimate_s = 0.0;
+  std::chrono::steady_clock::time_point last_report = std::chrono::steady_clock::now();
+};
+}  // 匿名命名空间
+
 int main(int argc, char **argv)
 {
-  if (argc != 2) {
-    std::cerr << "Usage: vio_test MAIN_YAML\n";
+  cv::CommandLineParser cli(argc, argv, keys);
+  if (cli.has("help")) {
+    cli.printMessage();
+    return 0;
+  }
+
+  fs::path config_path = cli.get<std::string>(0);
+  const fs::path output_path = cli.get<std::string>(1);
+  if (argc > 3 || !cli.check() || config_path.empty() || output_path.empty()) {
+    cli.printErrors();
+    cli.printMessage();
     return 1;
   }
 
   try {
-    namespace fs = std::filesystem;
-    const fs::path config_path(argv[1]);
+    if (argc == 1 && !fs::is_regular_file(config_path)) {
+      if (fs::is_regular_file("configs/main.yaml")) {
+        config_path = "configs/main.yaml";
+      } else if (fs::is_regular_file("../configs/main.yaml")) {
+        config_path = "../configs/main.yaml";
+      }
+    }
+    std::cerr << "Config: " << config_path << '\n'
+              << "Trajectory CSV: " << output_path << '\n";
     const auto config = YAML::LoadFile(config_path.string());
     const auto camera_config = config["camera"];
     const auto serial_config = config["serial"];
     const int width = camera_config["image_width"].as<int>();
     const int height = camera_config["image_height"].as<int>();
-    if (width <= 0 || height <= 0) {
-      throw std::invalid_argument("Set camera.image_width and image_height to the calibrated resolution");
-    }
-
-    const auto estimator_path =
-      (config_path.parent_path() / config["openvins_config"].as<std::string>()).lexically_normal();
-    auto parser = std::make_shared<ov_core::YamlParser>(estimator_path.string());
-    ov_msckf::VioManagerOptions options;
-    options.print_and_load(parser);
-    if (!parser->successful() || options.state_options.num_cameras != 1 ||
-      options.use_mask || !std::isfinite(options.calib_camimu_dt)) {
-      throw std::invalid_argument("Expected a valid monocular OpenVINS configuration without a mask");
-    }
-    options.use_multi_threading_subs = false;
-    ov_msckf::VioManager manager(options);
-
+    VioEstimator vio(config_path.parent_path(), config,
+      width, height);
     io::Camera camera(camera_config["device"].as<std::string>(), width, height);
     io::Serial serial(serial_config["device"].as<std::string>(), serial_config["baud"].as<int>());
+    VioRecorder recorder(output_path);
 
-    std::int64_t last_imu_ns = -1;
-    double max_imu_gap_s = 0.0;
-    double previous_estimate_s = 0.0;
-    std::size_t skipped_packets = 0;
-    std::cout << "camera_time_s,px_m,py_m,pz_m,qw,qx,qy,qz,vx_m_s,vy_m_s,vz_m_s,"
-                 "frame_processing_ms,estimate_interval_s,max_imu_gap_s,skipped_packets_total\n";
-    std::cout << std::fixed << std::setprecision(9);
     while (true) {
-      auto frame = camera.read_frame();
-      const auto frame_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-        frame.received_at.time_since_epoch()).count();
-      const double imu_cutoff_s = frame_ns * 1e-9 + options.calib_camimu_dt;
-      while (last_imu_ns < 0 || last_imu_ns * 1e-9 <= imu_cutoff_s) {
-        const auto batch = serial.read_imu();
-        if (batch.received_at_ns <= last_imu_ns) {
-          skipped_packets += batch.packets.size();
-          continue;
-        }
-        // The wire format carries no sample time. Do not feed multiple samples
-        // at a single timestamp or invent a sampling interval.
-        skipped_packets += batch.packets.size() - 1;
-        const auto &packet = batch.packets.back();
-        io::ImuSample sample{};
-        sample.timestamp_ns = batch.received_at_ns;
-        std::copy(packet.angular_velocity_rad_s.begin(), packet.angular_velocity_rad_s.end(),
-          sample.angular_velocity_rad_s.begin());
-        std::copy(packet.specific_force_m_s2.begin(), packet.specific_force_m_s2.end(),
-          sample.specific_force_m_s2.begin());
-        vio::feed_imu(manager, sample);
-        if (last_imu_ns >= 0) {
-          max_imu_gap_s = std::max(max_imu_gap_s, (sample.timestamp_ns - last_imu_ns) * 1e-9);
-        }
-        last_imu_ns = sample.timestamp_ns;
-      }
-
-      const auto processing_started = std::chrono::steady_clock::now();
-      cv::Mat gray = frame.image;
-      if (gray.type() != CV_8UC1) cv::cvtColor(frame.image, gray, cv::COLOR_BGR2GRAY);
-      const auto estimate = vio::feed_frame(manager, frame_ns, gray);
-      if (!estimate) continue;
-      const double processing_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - processing_started).count();
-      const double estimate_interval_s = previous_estimate_s == 0.0 ? 0.0 :
-        estimate->camera_time_s - previous_estimate_s;
-      previous_estimate_s = estimate->camera_time_s;
-
-      const auto &p = estimate->position_in_local_m;
-      const auto &v = estimate->velocity_in_local_m_s;
-      const Eigen::Quaterniond q(estimate->local_to_imu_rotation);
-      std::cout << estimate->camera_time_s << ',' << p.x() << ',' << p.y() << ',' << p.z()
-                << ',' << q.w() << ',' << q.x() << ',' << q.y() << ',' << q.z()
-                << ',' << v.x() << ',' << v.y() << ',' << v.z()
-                << ',' << processing_ms << ',' << estimate_interval_s
-                << ',' << max_imu_gap_s << ',' << skipped_packets << '\n' << std::flush;
-      max_imu_gap_s = 0.0;
+      const auto frame = camera.read_frame();
+      const auto estimate = vio.update(frame, serial);
+      recorder.record(frame, estimate, vio);
     }
   } catch (const std::exception &error) {
     std::cerr << "vio_test: " << error.what() << '\n';

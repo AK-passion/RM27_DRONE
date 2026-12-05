@@ -4,6 +4,7 @@
 #include "tools/thread_safe_queue.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -79,6 +80,7 @@ class Serial {
   // A read returns available bytes, which can span protocol packet boundaries.
   Input read() const;
   ImuBatch read_imu();
+  ImuBatch read_imu_for(std::chrono::milliseconds timeout);
   void send(const TxPacket &packet);
 
  private:

@@ -1,6 +1,7 @@
 // 线程安全 FIFO：push 超出容量时丢最旧数据；pop 无数据时等待，close 会唤醒等待者。
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -33,6 +34,19 @@ class ThreadSafeQueue {
   std::optional<T> pop() {
     std::unique_lock<std::mutex> lock(mutex_);
     ready_.wait(lock, [this] { return closed_ || !queue_.empty(); });
+    if (error_) std::rethrow_exception(error_);
+    if (queue_.empty()) return std::nullopt;
+    auto value = std::move(queue_.front());
+    queue_.pop_front();
+    return value;
+  }
+
+  // Return an empty result on timeout, or when the closed queue has drained.
+  std::optional<T> pop_for(std::chrono::milliseconds timeout) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (!ready_.wait_for(lock, timeout, [this] { return closed_ || !queue_.empty(); })) {
+      return std::nullopt;
+    }
     if (error_) std::rethrow_exception(error_);
     if (queue_.empty()) return std::nullopt;
     auto value = std::move(queue_.front());

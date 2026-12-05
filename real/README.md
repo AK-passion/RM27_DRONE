@@ -86,7 +86,7 @@ cmake -S real -B real/build -DRM_ENABLE_OPENVINO=OFF -DRM_ENABLE_VIO=OFF
 ./real/build/runtime_test real/configs/main.yaml
 ```
 
-`rm_drone_real` 是保留的硬件诊断程序：图像/视频的 ArUco 位姿估计与 `--serial` 原始串口打印。
+`drone` 是保留的硬件诊断程序：图像/视频的 ArUco 位姿估计与 `--serial` 原始串口打印。
 
 ## 配置
 

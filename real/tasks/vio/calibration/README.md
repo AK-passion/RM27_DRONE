@@ -14,4 +14,4 @@
 3. 深度相机到彩色相机、相机到机体系（`real/configs/main.yaml` 的 `T_body_from_camera`）。
 4. 用实测运动数据检查 VIO 的尺度和漂移。
 
-`real/configs/main.yaml` 的 `openvins_config` 指向本目录配置。
+实机使用 `real/configs/main.yaml` 中的 `vio:` 配置。本目录保留拆分模板供参考。

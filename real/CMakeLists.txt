@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(rm_drone_real LANGUAGES CXX)
+project(drone LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,16 +49,16 @@ endif()
 # ---------------------------------------------------------------------------
 # Hardware diagnostics kept from the existing real/ tooling.
 # ---------------------------------------------------------------------------
-add_executable(rm_drone_real
+add_executable(drone
   src/main.cpp
   tasks/mission/mission.cpp
   io/camera/camera.cpp)
-target_include_directories(rm_drone_real PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(rm_drone_real PRIVATE rm_vision Threads::Threads)
+target_include_directories(drone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(drone PRIVATE rm_vision Threads::Threads)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_sources(rm_drone_real PRIVATE io/serial/serial.cpp)
-  target_compile_definitions(rm_drone_real PRIVATE RM_DRONE_LINUX_UART)
+  target_sources(drone PRIVATE io/serial/serial.cpp)
+  target_compile_definitions(drone PRIVATE RM_DRONE_LINUX_UART)
   add_executable(serial_test src/serial_test.cpp io/serial/serial.cpp)
   target_include_directories(serial_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(serial_test PRIVATE yaml-cpp Threads::Threads)
@@ -76,13 +76,17 @@ if(RM_ENABLE_VIO)
   target_include_directories(rm_vio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS} ${OPENVINS_INCLUDE_DIR})
   target_link_libraries(rm_vio PUBLIC Eigen3::Eigen ${OpenCV_LIBS} ${OPENVINS_LIBRARY})
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(rm_vio PRIVATE tasks/vio/config.cpp)
+    target_link_libraries(rm_vio PRIVATE yaml-cpp)
+    target_compile_definitions(drone PRIVATE RM_DRONE_GROUND_MISSION)
+    target_link_libraries(drone PRIVATE rm_vio)
     add_executable(vio_test src/vio_test.cpp io/camera/camera.cpp io/serial/serial.cpp)
     target_link_libraries(vio_test PRIVATE rm_vio yaml-cpp Threads::Threads)
     install(TARGETS vio_test RUNTIME DESTINATION bin)
   endif()
 endif()
 
-install(TARGETS rm_drone_real rm_planning rm_vision rm_marker
+install(TARGETS drone rm_planning rm_vision rm_marker
   RUNTIME DESTINATION bin
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib)
