@@ -13,7 +13,11 @@ option(RM_ENABLE_VIO "Build the OpenVINS adapter" OFF)
 
 find_package(Eigen3 REQUIRED)
 find_package(yaml-cpp REQUIRED)
-find_package(OpenCV 4 REQUIRED COMPONENTS core imgproc imgcodecs calib3d videoio aruco dnn)
+set(OPENCV_COMPONENTS core imgproc imgcodecs calib3d videoio aruco dnn)
+if(RM_ENABLE_VIO)
+  list(APPEND OPENCV_COMPONENTS video features2d highgui)
+endif()
+find_package(OpenCV 4 REQUIRED COMPONENTS ${OPENCV_COMPONENTS})
 find_package(Threads REQUIRED)
 
 # ---------------------------------------------------------------------------
@@ -66,18 +70,33 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 if(RM_ENABLE_VIO)
-  find_path(OPENVINS_INCLUDE_DIR core/VioManager.h PATH_SUFFIXES open_vins)
-  find_library(OPENVINS_LIBRARY ov_msckf_lib)
-  if(NOT OPENVINS_INCLUDE_DIR OR NOT OPENVINS_LIBRARY)
-    message(FATAL_ERROR "Install standalone OpenVINS and set CMAKE_PREFIX_PATH to its prefix")
-  endif()
+  set(OPENVINS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tasks/vio/open_vins")
+  find_package(Boost REQUIRED COMPONENTS system filesystem thread date_time)
+  find_package(Ceres REQUIRED)
+  file(GLOB_RECURSE OV_CORE_SOURCES CONFIGURE_DEPENDS "${OPENVINS_DIR}/ov_core/src/*.cpp")
+  list(FILTER OV_CORE_SOURCES EXCLUDE REGEX "/test_[^/]*\\.cpp$")
+  file(GLOB_RECURSE OV_INIT_SOURCES CONFIGURE_DEPENDS "${OPENVINS_DIR}/ov_init/src/*.cpp")
+  list(FILTER OV_INIT_SOURCES EXCLUDE REGEX "/test_[^/]*\\.cpp$")
+  list(FILTER OV_INIT_SOURCES EXCLUDE REGEX "/sim/Simulator[^/]*\\.cpp$")
+  file(GLOB_RECURSE OV_MSCKF_SOURCES CONFIGURE_DEPENDS
+    "${OPENVINS_DIR}/ov_msckf/src/core/*.cpp"
+    "${OPENVINS_DIR}/ov_msckf/src/state/*.cpp"
+    "${OPENVINS_DIR}/ov_msckf/src/update/*.cpp")
+  add_library(ov_msckf_lib STATIC ${OV_CORE_SOURCES} ${OV_INIT_SOURCES} ${OV_MSCKF_SOURCES})
+  target_compile_definitions(ov_msckf_lib PUBLIC ROS_AVAILABLE=0 ENABLE_ARUCO_TAGS=1)
+  target_include_directories(ov_msckf_lib PUBLIC
+    "${OPENVINS_DIR}/ov_core/src"
+    "${OPENVINS_DIR}/ov_init/src"
+    "${OPENVINS_DIR}/ov_msckf/src"
+    ${OpenCV_INCLUDE_DIRS} ${Boost_INCLUDE_DIRS})
+  target_link_libraries(ov_msckf_lib PUBLIC Eigen3::Eigen ${OpenCV_LIBS}
+    ${Boost_LIBRARIES} Ceres::ceres Threads::Threads)
+
   add_library(rm_vio STATIC tasks/vio/vio.cpp)
   target_compile_features(rm_vio PUBLIC cxx_std_17)
-  target_include_directories(rm_vio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS} ${OPENVINS_INCLUDE_DIR})
-  target_link_libraries(rm_vio PUBLIC Eigen3::Eigen ${OpenCV_LIBS} ${OPENVINS_LIBRARY})
+  target_include_directories(rm_vio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(rm_vio PUBLIC ov_msckf_lib yaml-cpp)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_sources(rm_vio PRIVATE tasks/vio/config.cpp)
-    target_link_libraries(rm_vio PRIVATE yaml-cpp)
     target_compile_definitions(drone PRIVATE RM_DRONE_GROUND_MISSION)
     target_link_libraries(drone PRIVATE rm_vio)
     add_executable(vio_test src/vio_test.cpp io/camera/camera.cpp io/serial/serial.cpp)

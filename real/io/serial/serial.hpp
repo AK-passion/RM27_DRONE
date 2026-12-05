@@ -51,7 +51,7 @@ struct TxPacket {
   std::uint8_t request_flags = 0;
 };
 
-struct ImuSample {
+struct ImuData {
   // Sensor sample time mapped to the same monotonic clock as camera capture.
   std::int64_t timestamp_ns;
   // Both vectors are expressed in the calibrated IMU frame.

@@ -23,7 +23,6 @@
 #include "tasks/vio/vio.hpp"
 #include "tasks/vision/armor_detector.hpp"
 #include "core/VioManager.h"
-#include "tasks/vio/config.hpp"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -36,12 +35,12 @@ static int run_ground_mission(const char *path)
   try {
     namespace fs = std::filesystem;
     const fs::path config_path(path);
-    const auto config = YAML::LoadFile(config_path.string());
+    const auto config = tools::load(config_path.string());
     const auto camera_config = config["camera"];
     const auto serial_config = config["serial"];
-    const int width = camera_config["image_width"].as<int>();
-    const int height = camera_config["image_height"].as<int>();
-    auto options = vio::load_options(config, config_path.parent_path(), width, height);
+    const int width = tools::read<int>(camera_config, "image_width");
+    const int height = tools::read<int>(camera_config, "image_height");
+    auto options = vio::load_options(config, width, height);
     ov_msckf::VioManager manager(options);
 
 
@@ -53,12 +52,12 @@ static int run_ground_mission(const char *path)
       throw std::invalid_argument(error);
     }
     const auto vision = config["vision"];
-    const int dictionary = vision["landing_dictionary_id"].as<int>();
-    const int marker_id = vision["landing_marker_id"].as<int>();
-    const float marker_size = vision["landing_marker_side_m"].as<float>();
-    const double max_error = vision["landing_max_reprojection_error"].as<double>();
+    const int dictionary = tools::read<int>(vision, "landing_dictionary_id");
+    const int marker_id = tools::read<int>(vision, "landing_marker_id");
+    const float marker_size = tools::read<float>(vision, "landing_marker_side_m");
+    const double max_error = tools::read<double>(vision, "landing_max_reprojection_error");
     const auto rotation = rm_drone::readCalibrationMatrix(task_node["R_arcuo2odom"], 3);
-    const auto translation = task_node["T_aruco2odom"].as<std::vector<double>>();
+    const auto translation = tools::read<std::vector<double>>(task_node, "T_aruco2odom");
     if (rotation.rows != 3 || rotation.cols != 3 || !cv::checkRange(rotation) ||
         translation.size() != 3 || dictionary < cv::aruco::DICT_4X4_50 ||
         dictionary > cv::aruco::DICT_APRILTAG_36h11 || marker_id < 0 ||
@@ -85,8 +84,8 @@ static int run_ground_mission(const char *path)
       throw std::invalid_argument("Invalid armor detector configuration");
     }
     rm_drone::ArmorDetector armor(armor_config);
-    io::Camera camera(camera_config["device"].as<std::string>(), width, height);
-    io::Serial serial(serial_config["device"].as<std::string>(), serial_config["baud"].as<int>());
+    io::Camera camera(tools::read<std::string>(camera_config, "device"), width, height);
+    io::Serial serial(tools::read<std::string>(serial_config, "device"), tools::read<int>(serial_config, "baud"));
 
     // VIO IMU axes are assumed to match the FLU body axes for this ground run.
     mission::StateMachine machine;
@@ -116,7 +115,7 @@ static int run_ground_mission(const char *path)
         // The wire format carries no sample time. Do not feed multiple samples
         // at a single timestamp or invent a sampling interval.
         const auto &packet = batch.packets.back();
-        io::ImuSample sample{};
+        io::ImuData sample{};
         sample.timestamp_ns = batch.received_at_ns;
         std::copy(packet.angular_velocity_rad_s.begin(), packet.angular_velocity_rad_s.end(),
           sample.angular_velocity_rad_s.begin());
@@ -129,8 +128,9 @@ static int run_ground_mission(const char *path)
 
       cv::Mat gray = frame.image;
       if (gray.type() != CV_8UC1) cv::cvtColor(frame.image, gray, cv::COLOR_BGR2GRAY);
-      const auto estimate = vio::feed_frame(manager, frame_ns, gray);
-      if (!estimate) continue;
+      vio::feed_frame(manager, frame_ns, gray);
+      const auto estimate = vio::get_estimate(manager);
+      if (!estimate || estimate->camera_time_s != frame_ns * 1e-9) continue;
 
       if (status & io::kFlightFault) {
         throw std::runtime_error("Flight controller reported a fault");
@@ -274,7 +274,7 @@ int main(int argc, char **argv)
     }
 
     try {
-      const auto config = YAML::LoadFile(argv[2]);
+      const auto config = tools::load(argv[2]);
       const auto task = mission::load_config(config["hangar_task"]);
       mission::StateMachine machine;
       mission::Feedback feedback;
@@ -344,7 +344,7 @@ int main(int argc, char **argv)
       return 1;
     }
     try {
-      const auto config = YAML::LoadFile(argv[2]);
+      const auto config = tools::load(argv[2]);
       const auto task = mission::load_config(config["hangar_task"]);
       std::cout << "Hangar task parameters valid (no flight commands sent)\n"
                 << "Takeoff relative height: " << task.takeoff_height_m << " m\n"
@@ -368,9 +368,9 @@ int main(int argc, char **argv)
     }
     try {
       const auto config = argc == 3
-        ? rm_drone::configSection(YAML::LoadFile(argv[2]), "serial") : YAML::Node{};
-      const auto device = argc == 3 ? config["device"].as<std::string>() : std::string(argv[2]);
-      const int baud = argc == 3 ? config["baud"].as<int>() : std::stoi(argv[3]);
+        ? rm_drone::configSection(tools::load(argv[2]), "serial") : YAML::Node{};
+      const auto device = argc == 3 ? tools::read<std::string>(config, "device") : std::string(argv[2]);
+      const int baud = argc == 3 ? tools::read<int>(config, "baud") : std::stoi(argv[3]);
       io::Serial uart(device, baud, mode == "--imu"
         ? io::Serial::ReceiveMode::imu : io::Serial::ReceiveMode::raw);
       if (mode == "--imu") {
@@ -409,14 +409,14 @@ int main(int argc, char **argv)
   }
 
   try {
-    const auto config = YAML::LoadFile(argv[2]);
+    const auto config = tools::load(argv[2]);
     const auto calibration = rm_drone::configSection(config, "camera");
     const auto marker = config["vision"];
-    const int dictionary = locate_hangar ? marker["landing_dictionary_id"].as<int>() : std::stoi(argv[3]);
-    const int marker_id = locate_hangar ? marker["landing_marker_id"].as<int>() : std::stoi(argv[4]);
-    const float side_m = locate_hangar ? marker["landing_marker_side_m"].as<float>() : std::stof(argv[5]);
+    const int dictionary = locate_hangar ? tools::read<int>(marker, "landing_dictionary_id") : std::stoi(argv[3]);
+    const int marker_id = locate_hangar ? tools::read<int>(marker, "landing_marker_id") : std::stoi(argv[4]);
+    const float side_m = locate_hangar ? tools::read<float>(marker, "landing_marker_side_m") : std::stof(argv[5]);
     const double max_reprojection_error =
-      locate_hangar ? marker["landing_max_reprojection_error"].as<double>() : 0.0;
+      locate_hangar ? tools::read<double>(marker, "landing_max_reprojection_error") : 0.0;
     if (locate_hangar && (!std::isfinite(max_reprojection_error) || max_reprojection_error <= 0.0)) {
       throw std::invalid_argument("landing_max_reprojection_error must be positive");
     }
@@ -504,7 +504,7 @@ int main(int argc, char **argv)
       return true;
     };
 
-    const std::string input = locate_hangar ? calibration["device"].as<std::string>() : argv[1];
+    const std::string input = locate_hangar ? tools::read<std::string>(calibration, "device") : argv[1];
     if (!locate_hangar && input.rfind("/dev/", 0) != 0) {
       const auto image = cv::imread(input, cv::IMREAD_GRAYSCALE);
       if (image.empty()) {

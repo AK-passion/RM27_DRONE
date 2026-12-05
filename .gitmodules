@@ -1,3 +1,0 @@
-[submodule "ws/src/open_vins"]
-	path = real/tasks/vio/open_vins
-	url = https://github.com/rpng/open_vins.git

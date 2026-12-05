@@ -61,14 +61,13 @@
 Ubuntu 22.04 / 24.04，依赖：
 
 ```bash
-sudo apt install build-essential cmake libeigen3-dev libyaml-cpp-dev libopencv-dev
-# 实机需要：OpenVINO C++ Runtime（YOLO）、独立安装的 OpenVINS（单目 VIO）
+sudo apt install build-essential cmake libeigen3-dev libyaml-cpp-dev libopencv-dev libboost-dev libboost-system-dev libboost-filesystem-dev libboost-thread-dev libboost-date-time-dev libceres-dev
+# 启用 YOLO 时需要 OpenVINO C++ Runtime。
 ```
 
 ```bash
 cmake -S real -B real/build -DCMAKE_BUILD_TYPE=Release \
-  -DRM_ENABLE_OPENVINO=ON -DRM_ENABLE_VIO=ON \
-  -DCMAKE_PREFIX_PATH=/path/to/openvins/install
+  -DRM_ENABLE_OPENVINO=ON -DRM_ENABLE_VIO=ON
 cmake --build real/build -j"$(nproc)"
 # 没有 VIO/OpenVINO 时可先只构建算法与测试：
 cmake -S real -B real/build -DRM_ENABLE_OPENVINO=OFF -DRM_ENABLE_VIO=OFF
@@ -87,6 +86,8 @@ cmake -S real -B real/build -DRM_ENABLE_OPENVINO=OFF -DRM_ENABLE_VIO=OFF
 ```
 
 `drone` 是保留的硬件诊断程序：图像/视频的 ArUco 位姿估计与 `--serial` 原始串口打印。
+
+OpenVINS 源码位于 `tasks/vio/open_vins/`，上游固定版本为 `69488123ed9362dd44b6f28e7f4680abbff1442b`。保留原 GPL-3.0 许可证和算法源码，配置解析器增加内存输入。启用 VIO 时由本项目直接构建，独立的数据集文件未纳入主仓库。
 
 ## 配置
 

@@ -1,10 +1,10 @@
 // VIO 联调入口：相机和串口 IMU 输入 OpenVINS，将估计结果及处理统计写到终端。
+#include "tools/config.hpp"
 #include "io/camera/camera.hpp"
 #include "io/serial/serial.hpp"
 #include "tasks/vio/vio.hpp"
 
 #include "core/VioManager.h"
-#include "tasks/vio/config.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -33,9 +33,8 @@ constexpr const char *keys =
 // 加载 OpenVINS，并按图像时间戳和标定的时间偏移读取 IMU 数据。
 class VioEstimator {
  public:
-  VioEstimator(const fs::path &config_dir, const YAML::Node &config,
-               int width, int height)
-      : VioEstimator(vio::load_options(config, config_dir, width, height)) {}
+  VioEstimator(const YAML::Node &config, int width, int height)
+      : VioEstimator(vio::load_options(config, width, height)) {}
 
   std::optional<vio::Estimate> update(const io::Camera::Frame &frame, io::Serial &serial)
   {
@@ -52,7 +51,7 @@ class VioEstimator {
       // 避免给多个样本赋同一时间，也不猜测采样间隔。
       skipped_packets += batch.packets.size() - 1;
       const auto &packet = batch.packets.back();
-      io::ImuSample sample{};
+      io::ImuData sample{};
       sample.timestamp_ns = batch.received_at_ns;
       std::copy(packet.angular_velocity_rad_s.begin(), packet.angular_velocity_rad_s.end(),
         sample.angular_velocity_rad_s.begin());
@@ -69,7 +68,9 @@ class VioEstimator {
     const auto processing_started = std::chrono::steady_clock::now();
     cv::Mat gray = frame.image;
     if (gray.type() != CV_8UC1) cv::cvtColor(frame.image, gray, cv::COLOR_BGR2GRAY);
-    auto estimate = vio::feed_frame(manager_, frame_ns, gray);
+    vio::feed_frame(manager_, frame_ns, gray);
+    auto estimate = vio::get_estimate(manager_);
+    if (estimate && estimate->camera_time_s != frame_ns * 1e-9) estimate.reset();
     if (estimate && (!estimate->position_in_local_m.allFinite() ||
         !estimate->velocity_in_local_m_s.allFinite() ||
         !estimate->local_to_imu_rotation.allFinite())) {
@@ -184,15 +185,14 @@ int main(int argc, char **argv)
     }
     std::cerr << "Config: " << config_path << '\n'
               << "Trajectory CSV: " << output_path << '\n";
-    const auto config = YAML::LoadFile(config_path.string());
+    const auto config = tools::load(config_path.string());
     const auto camera_config = config["camera"];
     const auto serial_config = config["serial"];
-    const int width = camera_config["image_width"].as<int>();
-    const int height = camera_config["image_height"].as<int>();
-    VioEstimator vio(config_path.parent_path(), config,
-      width, height);
-    io::Camera camera(camera_config["device"].as<std::string>(), width, height);
-    io::Serial serial(serial_config["device"].as<std::string>(), serial_config["baud"].as<int>());
+    const int width = tools::read<int>(camera_config, "image_width");
+    const int height = tools::read<int>(camera_config, "image_height");
+    VioEstimator vio(config, width, height);
+    io::Camera camera(tools::read<std::string>(camera_config, "device"), width, height);
+    io::Serial serial(tools::read<std::string>(serial_config, "device"), tools::read<int>(serial_config, "baud"));
     VioRecorder recorder(output_path);
 
     while (true) {

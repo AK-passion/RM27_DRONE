@@ -1,4 +1,5 @@
 // 通信联调入口：显示飞控回传数据，同时发送循环测试值；实际请求标志见 send 调用。
+#include "tools/config.hpp"
 #include "io/serial/serial.hpp"
 
 #include <chrono>
@@ -16,9 +17,9 @@ int main(int argc, char **argv)
   }
 
   try {
-    const auto config = YAML::LoadFile(argv[1]);
+    const auto config = tools::load(argv[1]);
     const auto settings = config["serial"];
-    io::Serial serial(settings["device"].as<std::string>(), settings["baud"].as<int>());
+    io::Serial serial(tools::read<std::string>(settings, "device"), tools::read<int>(settings, "baud"));
 
     int sequence = 1;
     auto next_send = std::chrono::steady_clock::now();
