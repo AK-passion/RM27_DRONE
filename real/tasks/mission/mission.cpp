@@ -1,3 +1,4 @@
+// 中文导读（mission）：根据实测反馈切换起飞、巡航、搜索、返航和降落阶段。
 #include "tasks/mission/mission.hpp"
 
 #include "tools/config.hpp"

@@ -21,22 +21,21 @@ find_package(OpenCV 4 REQUIRED COMPONENTS ${OPENCV_COMPONENTS})
 find_package(Threads REQUIRED)
 
 # ---------------------------------------------------------------------------
-# Core non-ROS modules. Include root is real/ so headers use "control/...".
+# Core non-ROS modules. Include root is real/ so headers use "tasks/...".
 # ---------------------------------------------------------------------------
-add_library(rm_planning STATIC tasks/planning/planning.cpp)
+add_library(rm_planning STATIC tasks/planning/trajectory.cpp)
 target_include_directories(rm_planning PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(rm_planning PUBLIC Eigen3::Eigen yaml-cpp)
+target_link_libraries(rm_planning PUBLIC Eigen3::Eigen)
 
-add_library(rm_marker STATIC tasks/localization/marker_pose.cpp)
+add_library(rm_marker STATIC tasks/localization/marker.cpp)
 target_include_directories(rm_marker PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(rm_marker PUBLIC ${OpenCV_LIBS})
 
 add_library(rm_vision STATIC
-  tasks/vision/yolo_decoder.cpp
-  tasks/vision/yolo_detector.cpp
-  tasks/vision/armor_detector.cpp
-  tasks/vision/camera_calibration.cpp
-  tasks/localization/marker_landing.cpp)
+  tasks/vision/yolo.cpp
+  tasks/vision/detector.cpp
+  tasks/vision/solver.cpp
+  tools/camera_calibration.cpp)
 target_include_directories(rm_vision PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(rm_vision PUBLIC Eigen3::Eigen yaml-cpp rm_marker ${OpenCV_LIBS})
 if(RM_ENABLE_OPENVINO)

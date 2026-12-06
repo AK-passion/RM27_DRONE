@@ -101,14 +101,6 @@ vio:
       - [0.000000000, -0.796083799, -0.605186406, 0.008000000]
       - [0.000000000, 0.000000000, 0.000000000, 1.000000000]
     cam_overlaps: []
-    camera_model: pinhole
-    # 畸变系数顺序由 distortion_model 决定。
-    distortion_coeffs: [0.0, 0.0, 0.0, 0.0]
-    distortion_model: radtan
-    # 内参顺序为 [fx, fy, cx, cy]，单位为像素。
-    intrinsics: [310.7887, 310.7887, 320.50, 240.50]
-    # 标定分辨率 [宽, 高]，须与 camera 的采集分辨率一致。
-    resolution: [640, 480]
     rostopic: /camera/image_raw  # replaced by the host's mono color stream; offline replay uses cam0/data
 
   # IMU 标定。噪声密度、随机游走和采样频率按设备实测填写。
@@ -177,6 +169,11 @@ hangar_task:
 
 # 相机设备、分辨率与墙码诊断标定。
 camera:
+  # 同一颗相机统一使用针孔投影与四参数径向切向畸变模型。
+  camera_model: pinhole
+  distortion_model: radtan
+  # 倒置安装旋转最新消费帧。内参和相机–IMU 外参须基于旋转后图像标定。
+  rotation_deg: 180
   device: "/dev/video0"
   # 用实际标定分辨率替换零值。
   image_width: 0
@@ -186,8 +183,8 @@ camera:
     - [0., 0., 0.]
     - [0., 0., 0.]
     - [0., 0., 1.]
-  # 镜头畸变系数，按相机标定结果填写。
-  distortion_coefficients: [0., 0., 0., 0., 0.]
+  # 共用畸变系数 [k1,k2,p1,p2]；标定时固定 k3=0。
+  distortion_coefficients: [0., 0., 0., 0.]
 
   # 相机光心在无人机 FLU 机体系中的 XYZ，单位为米，待实测。
   T_camera2drone: []
@@ -204,31 +201,30 @@ camera:
   T_body_from_camera: []
 
 # 以下是仍有对应源码、尚未接到当前可执行入口的模块参数。
-# 静态规划场地图路径，相对于本文件。
-field_map: ../tasks/planning/field_map_official.yaml
-
 # 视觉检测与墙码观测模块参数，包括模型、筛选阈值和墙码尺寸。
 vision:
-  detector_backend: yolo
-  enemy_color: blue
-  color_threshold: 70
+  use_traditional: true  # true: 传统 CV，false: YOLO
+  enemy_color: blue  # 目标颜色：red / blue
+  # 传统 CV 灯条与配对筛选（长度单位 px，角度单位 °）
   brightness_threshold: 140
   min_bar_ratio: 1.5
   max_bar_ratio: 15.0
   max_bar_tilt_deg: 40.0
   min_bar_area: 3.0
+  min_bar_length: 8.0
+  min_armor_ratio: 1.0
+  max_armor_ratio: 5.5
+  max_side_ratio: 1.5
+  max_rectangular_error_deg: 25.0
   small_large_ratio_split: 3.4
+  # 通用 PnP 参数（长度单位 m，重投影误差单位 px）
   light_bar_length: 0.056
   small_armor_bar_distance: 0.125
   large_armor_bar_distance: 0.242
-  cam_xyz: [0.045, 0.025, 0.008]
-  cam_pitch: -0.17
-  depth_cam_xyz: [0.05, 0.0, -0.005]
-  depth_cam_pitch: 0.15
-  use_depth_guidance: false
   max_reprojection_error: 4.0
   min_distance: 0.2
   max_distance: 8.0
+  # YOLO 推理参数，仅选择 yolo 时读取
   yolo_model: real/assets/sim_armor/armor.xml
   yolo_device: CPU
   yolo_score_threshold: 0.7

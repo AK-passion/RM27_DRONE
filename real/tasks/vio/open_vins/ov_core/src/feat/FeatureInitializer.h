@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（FeatureInitializer）：根据多帧观测三角化特征位置并检查质量。
 
 #ifndef OPEN_VINS_FEATUREINITIALIZER_H
 #define OPEN_VINS_FEATUREINITIALIZER_H

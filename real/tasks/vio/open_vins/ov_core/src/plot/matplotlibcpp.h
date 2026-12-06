@@ -1,3 +1,4 @@
+// 中文导读（matplotlibcpp）：视觉惯性公共组件，提供测量、特征、相机或数学基础实现。
 #pragma once
 
 #include <algorithm>

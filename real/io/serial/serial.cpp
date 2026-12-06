@@ -1,3 +1,4 @@
+// 中文导读（serial）：UART 读写、后台收包和 AK 帧校验解码。
 // 串口实现：字节流先按 AK 帧头和 CRC16 校验再解码，发送端显式编码各字段。
 #include "io/serial/serial.hpp"
 
@@ -24,6 +25,7 @@ namespace {
 class RxDecoder {
  public:
   // AK + IMU 6 x f32 + attitude 4 x f32 + status u8 + CRC16.
+  // 接收包固定长度包括帧头、IMU、四元数、状态位和校验。
   static constexpr std::size_t packet_size = 45;
 
   std::vector<RxPacket> feed(const std::uint8_t *data, std::size_t size) {
@@ -174,6 +176,7 @@ Serial::Input Serial::read_bytes() const
 
 void Serial::receive()
 {
+  // 解码器跨 read 调用保留半包状态，支持分包和连续多个包。
   RxDecoder decoder;
   try {
     while (!stopping_) {
@@ -195,6 +198,7 @@ void Serial::receive()
 
       const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
         received_at.time_since_epoch()).count();
+      // 同批数据共用主机收包时间。协议目前没有单独的传感器采样时刻。
       pending_batches_.push(ImuBatch{ns, std::move(packets)});
     }
   } catch (...) {

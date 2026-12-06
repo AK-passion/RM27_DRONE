@@ -1,3 +1,4 @@
+// 中文导读（vio_test）：相机与 IMU 的 VIO 实验入口，输出轨迹与运行统计。
 // VIO 联调入口：相机和串口 IMU 输入 OpenVINS，将估计结果及处理统计写到终端。
 #include "tools/config.hpp"
 #include "io/camera/camera.hpp"
@@ -42,6 +43,7 @@ class VioEstimator {
       frame.received_at.time_since_epoch()).count();
     const double imu_cutoff_s = frame_ns * 1e-9 + camera_imu_offset_;
     while (last_imu_ns < 0 || last_imu_ns * 1e-9 <= imu_cutoff_s) {
+      // 等待 IMU 覆盖当前图像时间。断流超过两秒后通过异常报告。
       const auto batch = serial.read_imu_for(std::chrono::milliseconds(2000));
       if (batch.received_at_ns <= last_imu_ns) {
         skipped_packets += batch.packets.size();
@@ -68,8 +70,10 @@ class VioEstimator {
     const auto processing_started = std::chrono::steady_clock::now();
     cv::Mat gray = frame.image;
     if (gray.type() != CV_8UC1) cv::cvtColor(frame.image, gray, cv::COLOR_BGR2GRAY);
+    // 同一对象依次接收 IMU 和图像，内部状态在帧间持续保留。
     vio::feed_frame(manager_, frame_ns, gray);
     auto estimate = vio::get_estimate(manager_);
+    // 独立查询可能拿到上一帧结果，逐帧记录只接受当前图像对应的估计。
     if (estimate && estimate->camera_time_s != frame_ns * 1e-9) estimate.reset();
     if (estimate && (!estimate->position_in_local_m.allFinite() ||
         !estimate->velocity_in_local_m_s.allFinite() ||
@@ -191,10 +195,12 @@ int main(int argc, char **argv)
     const int width = tools::read<int>(camera_config, "image_width");
     const int height = tools::read<int>(camera_config, "image_height");
     VioEstimator vio(config, width, height);
-    io::Camera camera(tools::read<std::string>(camera_config, "device"), width, height);
+    io::Camera camera(tools::read<std::string>(camera_config, "device"), width, height,
+      rm_drone::get(camera_config, "rotation_deg", 0));
     io::Serial serial(tools::read<std::string>(serial_config, "device"), tools::read<int>(serial_config, "baud"));
     VioRecorder recorder(output_path);
 
+    // 主循环按采集、估计、记录的顺序运行。
     while (true) {
       const auto frame = camera.read_frame();
       const auto estimate = vio.update(frame, serial);

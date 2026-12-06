@@ -1,3 +1,4 @@
+// 中文导读（serial_test）：串口联调入口，显示回传并发送测试包。
 // 通信联调入口：显示飞控回传数据，同时发送循环测试值；实际请求标志见 send 调用。
 #include "tools/config.hpp"
 #include "io/serial/serial.hpp"

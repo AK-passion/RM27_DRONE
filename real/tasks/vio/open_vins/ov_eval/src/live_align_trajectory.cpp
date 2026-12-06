@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（live_align_trajectory）：上游轨迹评估工具，读取实验记录并计算或展示误差。
 
 #include <geometry_msgs/PoseStamped.h>
 #include <nav_msgs/Path.h>

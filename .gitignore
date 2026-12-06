@@ -42,6 +42,7 @@ gazebo-*.log
 compile_commands.json
 core
 core.*
+!/real/tasks/vio/open_vins/ov_msckf/src/core/
 
 # 数据包、点云、录像
 *.bag

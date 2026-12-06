@@ -1,3 +1,4 @@
+// 中文导读（vio）：读取配置、转换测量输入并查询最近一次定位。
 // VIO 适配接口：同一个 VioManager 持续接收 IMU 和图像，保留历次运动状态。
 #pragma once
 
@@ -19,9 +20,13 @@ namespace vio {
 ov_msckf::VioManagerOptions load_options(const YAML::Node &config, int width, int height);
 
 struct Estimate {
+  // 本次估计对应的图像时间，单位秒，来自主机单调时钟。
   double camera_time_s;
+  // IMU 原点在 VIO 局部系中的位置，单位米。
   Eigen::Vector3d position_in_local_m;
+  // 将局部系向量变换到 IMU 系的旋转矩阵。
   Eigen::Matrix3d local_to_imu_rotation;
+  // IMU 原点的速度，表达在 VIO 局部系中，单位 m/s。
   Eigen::Vector3d velocity_in_local_m_s;
 };
 

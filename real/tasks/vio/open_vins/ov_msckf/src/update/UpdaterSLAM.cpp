@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（UpdaterSLAM）：显式地标的初始化和视觉观测更新。
 
 #include "UpdaterSLAM.h"
 

@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（error_simulation）：上游轨迹评估工具，读取实验记录并计算或展示误差。
 
 #include "calc/ResultSimulation.h"
 #include "utils/colors.h"

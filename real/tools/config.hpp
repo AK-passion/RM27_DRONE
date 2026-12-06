@@ -1,3 +1,4 @@
+// 中文导读（config）：公共 YAML 加载、必填字段和可选参数读取。
 // 配置辅助函数：封装 YAML 数值、向量等读取，供模块配置加载函数复用。
 #pragma once
 // Small helpers for the plain-YAML configuration files under real/configs/.
@@ -52,28 +53,4 @@ inline std::vector<double> getVec(const YAML::Node & node, const char * key, con
   return node[key] ? node[key].as<std::vector<double>>() : fallback;
 }
 
-}  // // 所有模块共用的 YAML 文件加载和必填参数读取。
-namespace tools
-{
-inline YAML::Node load(const std::string &path)
-{
-  try {
-    return YAML::LoadFile(path);
-  } catch (const YAML::Exception &error) {
-    throw std::runtime_error("Config " + path + ": " + error.what());
-  }
-}
-
-// 读取必填字段并转换到指定类型，缺失或类型错误时报告字段名。
-template<typename T>
-inline T read(const YAML::Node &node, const std::string &key)
-{
-  try {
-    return node[key].as<T>();
-  } catch (const YAML::Exception &error) {
-    throw std::runtime_error("Config key " + key + ": " + error.what());
-  }
-}
-}  // 结束 tools 命名空间
-
-namespace rm_drone
+}  // namespace rm_drone

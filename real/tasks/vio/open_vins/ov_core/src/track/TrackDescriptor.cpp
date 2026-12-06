@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（TrackDescriptor）：提取并匹配描述子，维护跨帧特征轨迹。
 
 #include "TrackDescriptor.h"
 

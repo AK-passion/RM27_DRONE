@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（plot_trajectories）：上游轨迹评估工具，读取实验记录并计算或展示误差。
 
 #include <Eigen/Eigen>
 #include <boost/algorithm/string/predicate.hpp>

@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（State）：维护 IMU、历史相机位姿、标定参数和协方差。
 
 #include "State.h"
 

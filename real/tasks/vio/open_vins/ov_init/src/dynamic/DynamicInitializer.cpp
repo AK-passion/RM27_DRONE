@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（DynamicInitializer）：用运动中的图像与 IMU 约束求解初始状态。
 
 #include "DynamicInitializer.h"
 

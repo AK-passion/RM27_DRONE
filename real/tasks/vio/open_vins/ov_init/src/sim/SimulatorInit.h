@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（SimulatorInit）：初始化算法，处理初始运动状态、传感器偏置及优化约束。
 
 #ifndef OV_INIT_SIMULATORINIT_H
 #define OV_INIT_SIMULATORINIT_H

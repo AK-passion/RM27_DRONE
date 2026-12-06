@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（run_simulation）：MSCKF 状态估计组件，供估计器传播或更新流程调用。
 
 #include <csignal>
 #include <memory>

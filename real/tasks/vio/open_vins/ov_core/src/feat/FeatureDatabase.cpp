@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（FeatureDatabase）：按特征编号和时间维护图像观测历史。
 
 #include "FeatureDatabase.h"
 

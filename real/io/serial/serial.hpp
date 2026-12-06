@@ -1,3 +1,4 @@
+// 中文导读（serial）：UART 读写、后台收包和 AK 帧校验解码。
 // 串口对外接口：Serial 管理后台接收、数据队列和发送；RxPacket/TxPacket 是双方约定的业务字段。
 #pragma once
 

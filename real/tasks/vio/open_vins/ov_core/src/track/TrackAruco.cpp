@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（TrackAruco）：识别 ArUco 角点并生成具有固定编号的观测。
 
 #include "TrackAruco.h"
 

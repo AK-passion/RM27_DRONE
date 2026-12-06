@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（sensor_data）：图像与 IMU 输入结构，时间单位为秒。
 
 #ifndef OV_CORE_SENSOR_DATA_H
 #define OV_CORE_SENSOR_DATA_H

@@ -1,3 +1,4 @@
+// 中文导读（CpiV1）：视觉惯性公共组件，提供测量、特征、相机或数学基础实现。
 #ifndef CPI_V1_H
 #define CPI_V1_H
 

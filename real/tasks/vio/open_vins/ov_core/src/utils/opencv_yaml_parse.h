@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（opencv_yaml_parse）：读取 OpenVINS 参数，支持文件和 RM27 的同文档内存配置。
 
 #ifndef OPENCV_YAML_PARSER_H
 #define OPENCV_YAML_PARSER_H

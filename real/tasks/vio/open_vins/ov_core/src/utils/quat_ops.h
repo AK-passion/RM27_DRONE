@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（quat_ops）：旋转和四元数运算，注意 JPL 与 Eigen 的约定。
 
 #ifndef OV_CORE_QUAT_OPS_H
 #define OV_CORE_QUAT_OPS_H

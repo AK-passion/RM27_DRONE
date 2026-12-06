@@ -6,12 +6,11 @@
 
 | 原 ROS 包 / 节点 | 实机模块 | 说明 |
 |---|---|---|
-| `rm_drone_control/include/*` | `control/` | 场地地图、故障策略、数学工具 |
-| `rm_drone_planner/src/planning.cpp` | `planning/planning.*` | 占据栅格、A*、minimum-snap |
+| `rm_drone_planner/src/planning.cpp` | `tasks/planning/trajectory.*` | 独立 Minimum Snap 数学轨迹生成（未接入实机控制） |
 | `tasks/mission/mission.*` | 实机任务 | 起飞、巡航、搜索、返航、降落状态机，飞行主循环待接入 |
 | `rm_drone_vision/src/yolo_*.cpp` | `vision/yolo_*` | OpenVINO YOLO11 解码与推理 |
-| `rm_drone_vision/src/armor_detector_node.cpp` | `vision/armor_detector.*` | 灯条/关键点 → PnP → map 位姿、深度平面校正 |
-| `rm_drone_vision/src/landing_detector_node.cpp` | `vision/marker_landing.*` | 改为单目 ArUco/AprilTag PnP 降落反馈（原下视 RGB-D H 平台实现已移除） |
+| `rm_drone_vision/src/armor_detector_node.cpp` | `vision/detector.*?vision/solver.*` | 灯条/关键点 → PnP 相机系观测 |
+| `rm_drone_vision/src/landing_detector_node.cpp` | `tasks/localization/marker.*` | 改为单目 ArUco/AprilTag PnP 降落反馈（原下视 RGB-D H 平台实现已移除） |
 | `runtime/` | `runtime/` | 单相机进程内运行时 |
 | `real/tasks/vio` | `tasks/vio` | 单目 OpenVINS 适配（可选构建） |
 | `real/io` | `io` | 既有相机/串口驱动，属通信与硬件接入层，保持原样 |
@@ -23,7 +22,7 @@
 - 因此：
   - VIO 只能是单目；`tasks/vio/replay` 强制 `num_cameras == 1`。
   - 装甲识别不能使用 `use_depth_guidance`，深度平面法向校正不可用。
-  - 降落改为同一颗相机的 ArUco/AprilTag 单目 PnP（`vision/marker_landing.*`）；旧的 RGB-D H 平台实现已删除。
+  - 降落改为同一颗相机的 ArUco/AprilTag 单目 PnP（`tasks/localization/marker.*`）；旧的 RGB-D H 平台实现已删除。
 - 相机内参、相机-IMU 外参、相机-机体系外参必须来自同一份实机标定，不能分别沿用仿真值。
 - **传感器只有 VIO 和 IMU**：没有 ToF、气压计、深度或下视相机。
 
@@ -77,11 +76,9 @@ cmake -S real -B real/build -DRM_ENABLE_OPENVINO=OFF -DRM_ENABLE_VIO=OFF
 
 ```bash
 ./real/build/safety_test
-./real/build/plan_test real/tasks/planning/field_map_official.yaml
 ./real/build/mission_test real/configs/main.yaml
 ./real/build/eskf_test real/configs/main.yaml
 ./real/build/vision_test real/configs/main.yaml
-./real/build/marker_landing_test
 ./real/build/runtime_test real/configs/main.yaml
 ```
 
@@ -91,9 +88,8 @@ OpenVINS 源码位于 `tasks/vio/open_vins/`，上游固定版本为 `69488123ed
 
 ## 配置
 
-- `tasks/planning/field_map_official.yaml`：2027 场地地图（障碍、禁区、装甲目标、机库、地形三角面）。
 - `configs/main.yaml`：**同一颗单目彩色相机**的内参、畸变、`T_body_from_camera`、`T_imu_from_camera`；实机必须重新标定。
-- `tasks/vio/calibration/mono/`：单目 OpenVINS 模板配置；实机用 Kalibr 结果替换。
+- `configs/main.yaml` 的 `vio:` 段统一配置估计器、相机与 IMU 标定，实机需填写实际标定结果。
 
 路径默认相对仓库根目录；实机可改为绝对路径。
 
@@ -104,7 +100,7 @@ OpenVINS 源码位于 `tasks/vio/open_vins/`，上游固定版本为 `69488123ed
 - `OdometrySample::body_linear_velocity` / `body_angular_velocity` 在机体系，与 `nav_msgs/Odometry` 一致。
 - 姿态四元数 `orientation` 表示 `map <- body`。
 - 视觉 `ArmorDetection::map_rotation` 的 +x 轴是装甲朝外法向（含倾角）。
-- 相机-机体系只用 `main.yaml` 的 `T_body_from_camera`；装甲模块的 `cam_xyz/cam_pitch` 会被运行时覆盖。VIO 的 `T_imu_from_camera` 缺失时按 IMU=body 处理，实机必须补标定。
+- 相机-机体系只用 `main.yaml` 的 `T_body_from_camera`；装甲模块不再单独维护相机外参。VIO 的 `T_imu_from_camera` 缺失时按 IMU=body 处理，实机必须补标定。
 - 所有模块不阻塞、不开线程；调度、同步和通信由宿主层完成。
 
 ## 实机前必须完成
@@ -118,4 +114,4 @@ OpenVINS 源码位于 `tasks/vio/open_vins/`，上游固定版本为 `69488123ed
 
 ## 许可
 
-`runtime/`、`vision/`、`tasks/localization/`、`planning/`、`control/` 等项目代码沿用根目录 MIT。第三方模型、OpenVINS、场地 CAD 的授权保持原状。
+`runtime/`、`vision/`、`tasks/localization/`、`planning/` 等项目代码沿用根目录 MIT。第三方模型、OpenVINS、场地 CAD 的授权保持原状。

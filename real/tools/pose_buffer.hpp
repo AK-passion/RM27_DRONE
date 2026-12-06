@@ -1,3 +1,4 @@
+// 中文导读（pose_buffer）：历史位姿缓存和按时间插值查询。
 // 位姿历史缓存：按图像时间查找并插值位姿；新端短时查询使用最新位姿，不做运动预测。
 #pragma once
 // Bounded odometry history for image-time pose lookup. The ROS nodes interpolated

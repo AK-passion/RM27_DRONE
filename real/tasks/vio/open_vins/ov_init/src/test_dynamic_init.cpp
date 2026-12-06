@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（test_dynamic_init）：上游独立实验入口，用于测量或检查 dynamic_init 相关行为。
 
 #include <cmath>
 #include <csignal>

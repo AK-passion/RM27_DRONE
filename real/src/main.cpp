@@ -1,12 +1,13 @@
+// 中文导读（main）：实机命令入口，组织联调模式和模块调用。
 // 程序入口：按命令行选择配置检查、串口诊断或墙码定位；当前各模式的执行范围见对应分支。
 #ifdef RM_DRONE_LINUX_UART
 #include "io/serial/serial.hpp"
 #endif
 
 #include "io/camera/camera.hpp"
-#include "tasks/localization/marker_pose.hpp"
+#include "tasks/localization/marker.hpp"
 #include "tasks/mission/mission.hpp"
-#include "tasks/vision/camera_calibration.hpp"
+#include "tools/camera_calibration.hpp"
 #include "tools/config.hpp"
 
 #include <cmath>
@@ -21,7 +22,8 @@
 
 #ifdef RM_DRONE_GROUND_MISSION
 #include "tasks/vio/vio.hpp"
-#include "tasks/vision/armor_detector.hpp"
+#include "tasks/vision/detector.hpp"
+#include "tasks/vision/solver.hpp"
 #include "core/VioManager.h"
 #include <algorithm>
 #include <chrono>
@@ -51,11 +53,11 @@ static int run_ground_mission(const char *path)
     if (!rm_drone::loadCameraCalibration(path, calibration, &error)) {
       throw std::invalid_argument(error);
     }
-    const auto vision = config["vision"];
-    const int dictionary = tools::read<int>(vision, "landing_dictionary_id");
-    const int marker_id = tools::read<int>(vision, "landing_marker_id");
-    const float marker_size = tools::read<float>(vision, "landing_marker_side_m");
-    const double max_error = tools::read<double>(vision, "landing_max_reprojection_error");
+    const auto vision_config = config["vision"];
+    const int dictionary = tools::read<int>(vision_config, "landing_dictionary_id");
+    const int marker_id = tools::read<int>(vision_config, "landing_marker_id");
+    const float marker_size = tools::read<float>(vision_config, "landing_marker_side_m");
+    const double max_error = tools::read<double>(vision_config, "landing_max_reprojection_error");
     const auto rotation = rm_drone::readCalibrationMatrix(task_node["R_arcuo2odom"], 3);
     const auto translation = tools::read<std::vector<double>>(task_node, "T_aruco2odom");
     if (rotation.rows != 3 || rotation.cols != 3 || !cv::checkRange(rotation) ||
@@ -79,12 +81,10 @@ static int run_ground_mission(const char *path)
       throw std::invalid_argument("Invalid hangar_from_marker transform");
     }
 
-    rm_drone::ArmorDetectorConfig armor_config;
-    if (!rm_drone::loadArmorDetectorConfig(config, armor_config)) {
-      throw std::invalid_argument("Invalid armor detector configuration");
-    }
-    rm_drone::ArmorDetector armor(armor_config);
-    io::Camera camera(tools::read<std::string>(camera_config, "device"), width, height);
+    vision::Detector detector(path);
+    vision::Solver solver(path);
+    io::Camera camera(tools::read<std::string>(camera_config, "device"), width, height,
+      rm_drone::get(camera_config, "rotation_deg", 0));
     io::Serial serial(tools::read<std::string>(serial_config, "device"), tools::read<int>(serial_config, "baud"));
 
     // VIO IMU axes are assumed to match the FLU body axes for this ground run.
@@ -202,9 +202,8 @@ static int run_ground_mission(const char *path)
         if (!search_started) search_started = estimate->camera_time_s;
         cv::Mat color = frame.image;
         if (color.channels() == 1) cv::cvtColor(frame.image, color, cv::COLOR_GRAY2BGR);
-        const auto detected = armor.detect(color, estimate->camera_time_s,
-          calibration.intrinsics, calibration.distortion,
-          Eigen::Isometry3d::Identity(), false, nullptr);
+        const auto armors = detector.detect(color);
+        const auto detected = solver.solve(armors, estimate->camera_time_s);
         armor_count += detected.armors.size();
         feedback.search_complete =
           estimate->camera_time_s - *search_started >= task.outbound_hold_s;
@@ -426,11 +425,15 @@ int main(int argc, char **argv)
       throw std::invalid_argument("Invalid marker parameters");
     }
 
+    if (tools::read<std::string>(calibration, "camera_model") != "pinhole" ||
+        tools::read<std::string>(calibration, "distortion_model") != "radtan") {
+      throw std::invalid_argument("Expected camera model pinhole/radtan");
+    }
     auto intrinsics = rm_drone::readCalibrationMatrix(calibration["camera_matrix"], 3);
     auto distortion = rm_drone::readCalibrationMatrix(calibration["distortion_coefficients"]);
     if (intrinsics.rows != 3 || intrinsics.cols != 3 ||
         intrinsics.channels() != 1 || !cv::checkRange(intrinsics) ||
-        !cv::checkRange(distortion)) {
+        !cv::checkRange(distortion) || distortion.total() != 4) {
       throw std::invalid_argument("Invalid camera calibration");
     }
     intrinsics.convertTo(intrinsics, CV_64F);
@@ -519,7 +522,8 @@ int main(int argc, char **argv)
       throw std::invalid_argument("USB mode requires image_width and image_height in calibration");
     }
 
-    io::Camera camera(input, width, height);
+    io::Camera camera(input, width, height,
+      rm_drone::get(calibration, "rotation_deg", 0));
     while (true) {
       if (process(camera.read()) && locate_hangar) return 0;
     }

@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（JPLQuat）：JPL 约定的四元数状态及局部扰动更新。
 
 #ifndef OV_TYPE_TYPE_JPLQUAT_H
 #define OV_TYPE_TYPE_JPLQUAT_H

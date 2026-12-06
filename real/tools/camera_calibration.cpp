@@ -1,5 +1,6 @@
+// 中文导读（camera_calibration）：读取相机内参、畸变和安装外参。
 // 标定读取实现：配置中的相机参数用于图像投影及相机与机体间的转换。
-#include "tasks/vision/camera_calibration.hpp"
+#include "tools/camera_calibration.hpp"
 
 #include "tools/config.hpp"
 
@@ -89,6 +90,10 @@ bool loadCameraCalibration(const std::string & path, CameraCalibration & calibra
     };
   try {
     const auto storage = configSection(YAML::LoadFile(path), "camera");
+    if (tools::read<std::string>(storage, "camera_model") != "pinhole" ||
+        tools::read<std::string>(storage, "distortion_model") != "radtan") {
+      return fail("Expected camera model pinhole/radtan");
+    }
     calibration.width = get(storage, "image_width", 0);
     calibration.height = get(storage, "image_height", 0);
     auto intrinsics = readCalibrationMatrix(storage["camera_matrix"], 3);
@@ -104,7 +109,7 @@ bool loadCameraCalibration(const std::string & path, CameraCalibration & calibra
     if (intrinsics.at<double>(0, 0) <= 0.0 || intrinsics.at<double>(1, 1) <= 0.0) {
       return fail("camera_matrix requires positive fx and fy");
     }
-    if (distortion.empty() || !cv::checkRange(distortion)) {
+    if (distortion.empty() || distortion.total() != 4 || !cv::checkRange(distortion)) {
       return fail("distortion_coefficients must be finite");
     }
     distortion.convertTo(distortion, CV_64F);

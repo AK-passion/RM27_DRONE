@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（UpdaterHelper）：构造观测残差、雅可比及零空间投影。
 
 #include "UpdaterHelper.h"
 

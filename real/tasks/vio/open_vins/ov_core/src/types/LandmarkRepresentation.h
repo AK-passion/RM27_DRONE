@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（LandmarkRepresentation）：视觉惯性公共组件，提供测量、特征、相机或数学基础实现。
 
 #ifndef OV_TYPE_LANDMARKREPRESENTATION_H
 #define OV_TYPE_LANDMARKREPRESENTATION_H

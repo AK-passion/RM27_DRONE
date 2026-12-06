@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（IMU）：包含姿态、位置、速度、陀螺仪与加速度计零偏的状态。
 
 #ifndef OV_TYPE_TYPE_IMU_H
 #define OV_TYPE_TYPE_IMU_H

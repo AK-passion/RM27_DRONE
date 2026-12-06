@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（CamRadtan）：径向与切向畸变针孔相机模型。
 
 #ifndef OV_CORE_CAM_RADTAN_H
 #define OV_CORE_CAM_RADTAN_H

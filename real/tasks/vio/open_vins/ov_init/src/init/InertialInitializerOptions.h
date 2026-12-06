@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+// 中文导读（InertialInitializerOptions）：配置结构和参数读取，用于设置 InertialInitializer 的行为。
 
 #ifndef OV_INIT_INERTIALINITIALIZEROPTIONS_H
 #define OV_INIT_INERTIALINITIALIZEROPTIONS_H
