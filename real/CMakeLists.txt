@@ -27,6 +27,11 @@ add_library(rm_planning STATIC tasks/planning/trajectory.cpp)
 target_include_directories(rm_planning PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(rm_planning PUBLIC Eigen3::Eigen)
 
+# 相机内参离线标定，不依赖 VIO、串口或桌面环境。
+add_executable(calibrate_camera calibration/calibrate_camera.cpp)
+target_include_directories(calibrate_camera PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(calibrate_camera PRIVATE yaml-cpp ${OpenCV_LIBS})
+
 add_library(rm_marker STATIC tasks/localization/marker.cpp)
 target_include_directories(rm_marker PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(rm_marker PUBLIC ${OpenCV_LIBS})
@@ -60,6 +65,11 @@ target_include_directories(drone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_IN
 target_link_libraries(drone PRIVATE rm_vision Threads::Threads)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(capture calibration/capture.cpp io/camera/camera.cpp)
+  target_include_directories(capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(capture PRIVATE yaml-cpp Threads::Threads ${OpenCV_LIBS})
+  install(TARGETS capture RUNTIME DESTINATION bin)
+
   target_sources(drone PRIVATE io/serial/serial.cpp)
   target_compile_definitions(drone PRIVATE RM_DRONE_LINUX_UART)
   add_executable(serial_test src/serial_test.cpp io/serial/serial.cpp)
@@ -104,7 +114,7 @@ if(RM_ENABLE_VIO)
   endif()
 endif()
 
-install(TARGETS drone rm_planning rm_vision rm_marker
+install(TARGETS drone calibrate_camera rm_planning rm_vision rm_marker
   RUNTIME DESTINATION bin
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib)

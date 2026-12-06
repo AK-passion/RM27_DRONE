@@ -9,7 +9,7 @@
 
 namespace mission {
 
-Config load_config(const YAML::Node & task)
+static Config load_config(const YAML::Node & task)
 {
   if (!task.IsMap()) {
     throw std::invalid_argument("Missing hangar_task configuration");
@@ -33,6 +33,7 @@ Config load_config(const YAML::Node & task)
   const auto marker_radius = positive("marker_enable_radius_m");
   const auto position_tolerance = positive("position_tolerance_m");
   const auto yaw_tolerance = positive("yaw_tolerance_deg");
+  const auto timeout = positive("diagnostic_timeout_s");
   if (yaw_tolerance > 180.0) {
     throw std::invalid_argument("hangar_task.yaw_tolerance_deg must be at most 180");
   }
@@ -48,12 +49,33 @@ Config load_config(const YAML::Node & task)
   }
 
   return {rise, retreat, {(direction[0] / norm) * distance, (direction[1] / norm) * distance},
-    hold, marker_radius, position_tolerance, yaw_tolerance};
+    hold, marker_radius, position_tolerance, yaw_tolerance, timeout};
 }
 
-StateMachine::Action StateMachine::update(const Feedback & feedback)
+Mission::Mission(const std::string & config_path)
+: config_(load_config(tools::load(config_path)["hangar_task"]))
 {
-  if (state_.complete) {
+}
+
+void Mission::fail(const std::string & reason)
+{
+  if (state_.status != Status::Running) return;
+  state_.status = Status::Failed;
+  state_.error = reason;
+}
+
+void Mission::check_timeout()
+{
+  const auto elapsed = std::chrono::duration<double>(
+    std::chrono::steady_clock::now() - started_).count();
+  if (elapsed >= config_.diagnostic_timeout_s) {
+    fail("Ground diagnostic timeout");
+  }
+}
+
+Mission::Action Mission::update(const Feedback & feedback)
+{
+  if (state_.status != Status::Running) {
     return Action::None;
   }
 
@@ -100,7 +122,7 @@ StateMachine::Action StateMachine::update(const Feedback & feedback)
     case Phase::Landing:
       // 已请求下降且调用方确认着地，才结束任务。
       if (descent_started_ && feedback.touchdown_confirmed) {
-        state_.complete = true;
+        state_.status = Status::Complete;
         return Action::None;
       }
       // 每轮检查对齐反馈。条件不满足时返回对齐动作。

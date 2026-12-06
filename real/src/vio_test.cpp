@@ -1,6 +1,7 @@
 // 中文导读（vio_test）：相机与 IMU 的 VIO 实验入口，输出轨迹与运行统计。
 // VIO 联调入口：相机和串口 IMU 输入 OpenVINS，将估计结果及处理统计写到终端。
 #include "tools/config.hpp"
+#include "tools/telemetry.hpp"
 #include "io/camera/camera.hpp"
 #include "io/serial/serial.hpp"
 #include "tasks/vio/vio.hpp"
@@ -10,11 +11,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -29,7 +32,47 @@ namespace fs = std::filesystem;
 constexpr const char *keys =
   "{help h usage ? |                       | Show command-line help }"
   "{@config-path   | real/configs/main.yaml | YAML configuration path }"
-  "{@output-csv    | vio.csv                | Trajectory output path }";
+  "{@output-csv    | auto                   | CSV output path (auto: real/assets/record) }";
+
+// 从工作目录或配置文件所在目录查找实机工程，避免从 build 启动时写错位置。
+fs::path default_output_path(const fs::path &config_path)
+{
+  fs::path directory;
+  for (auto base : {fs::current_path(), fs::absolute(config_path).parent_path()}) {
+    while (!base.empty()) {
+      if (fs::is_regular_file(base / "CMakeLists.txt") &&
+          fs::is_regular_file(base / "configs/main.yaml") &&
+          fs::is_directory(base / "assets")) {
+        directory = base / "assets/record";
+        break;
+      }
+      if (base == base.parent_path()) break;
+      base = base.parent_path();
+    }
+    if (!directory.empty()) break;
+  }
+  if (directory.empty() &&
+      fs::is_regular_file(fs::current_path() / "real/configs/main.yaml")) {
+    directory = fs::current_path() / "real/assets/record";
+  }
+  if (directory.empty()) {
+    throw std::runtime_error("Cannot find real/assets/record; pass an explicit CSV output path");
+  }
+  fs::create_directories(directory);
+
+  // 文件名用设备本地时间；同一秒内已有记录时加序号。
+  const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  const auto *local = std::localtime(&now);
+  if (!local) throw std::runtime_error("Cannot get local time for CSV filename");
+  std::ostringstream name;
+  name << "vio_" << std::put_time(local, "%Y%m%d_%H%M%S");
+  const auto stem = name.str();
+  auto path = directory / (stem + ".csv");
+  for (unsigned i = 1; fs::exists(path); ++i) {
+    path = directory / (stem + "_" + std::to_string(i) + ".csv");
+  }
+  return path;
+}
 
 // 加载 OpenVINS，并按图像时间戳和标定的时间偏移读取 IMU 数据。
 class VioEstimator {
@@ -172,7 +215,7 @@ int main(int argc, char **argv)
   }
 
   fs::path config_path = cli.get<std::string>(0);
-  const fs::path output_path = cli.get<std::string>(1);
+  fs::path output_path = cli.get<std::string>(1);
   if (argc > 3 || !cli.check() || config_path.empty() || output_path.empty()) {
     cli.printErrors();
     cli.printMessage();
@@ -187,6 +230,7 @@ int main(int argc, char **argv)
         config_path = "../configs/main.yaml";
       }
     }
+    if (output_path == "auto") output_path = default_output_path(config_path);
     std::cerr << "Config: " << config_path << '\n'
               << "Trajectory CSV: " << output_path << '\n";
     const auto config = tools::load(config_path.string());
@@ -199,11 +243,14 @@ int main(int argc, char **argv)
       rm_drone::get(camera_config, "rotation_deg", 0));
     io::Serial serial(tools::read<std::string>(serial_config, "device"), tools::read<int>(serial_config, "baud"));
     VioRecorder recorder(output_path);
+    tools::Telemetry telemetry(rm_drone::get(config, "debug", false));
 
     // 主循环按采集、估计、记录的顺序运行。
     while (true) {
       const auto frame = camera.read_frame();
       const auto estimate = vio.update(frame, serial);
+      telemetry.publish(frame.image, estimate, "vio_test", -1, -1,
+        vio.processing_ms, vio.max_imu_gap_s, vio.skipped_packets);
       recorder.record(frame, estimate, vio);
     }
   } catch (const std::exception &error) {

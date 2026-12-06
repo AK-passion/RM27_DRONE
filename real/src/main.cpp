@@ -22,6 +22,7 @@
 
 #ifdef RM_DRONE_GROUND_MISSION
 #include "tasks/vio/vio.hpp"
+#include "tools/telemetry.hpp"
 #include "tasks/vision/detector.hpp"
 #include "tasks/vision/solver.hpp"
 #include "core/VioManager.h"
@@ -47,7 +48,8 @@ static int run_ground_mission(const char *path)
 
 
     const auto task_node = config["hangar_task"];
-    const auto task = mission::load_config(task_node);
+    mission::Mission machine(path);
+    const auto &task = machine.config();
     rm_drone::CameraCalibration calibration;
     std::string error;
     if (!rm_drone::loadCameraCalibration(path, calibration, &error)) {
@@ -87,9 +89,8 @@ static int run_ground_mission(const char *path)
       rm_drone::get(camera_config, "rotation_deg", 0));
     io::Serial serial(tools::read<std::string>(serial_config, "device"), tools::read<int>(serial_config, "baud"));
 
-    // VIO IMU axes are assumed to match the FLU body axes for this ground run.
-    mission::StateMachine machine;
-    using Action = mission::StateMachine::Action;
+    // 地面诊断假设 VIO 的 IMU 轴与 FLU 机体轴一致。
+    using Action = mission::Mission::Action;
     Action action = Action::Ascend;
     std::optional<Eigen::Isometry3d> origin;
     std::optional<Eigen::Isometry3d> hangar_from_local;
@@ -100,15 +101,23 @@ static int run_ground_mission(const char *path)
     std::int64_t last_imu_ns = -1;
     std::optional<Eigen::Isometry3d> landing_from_local;
     std::uint8_t status = 0;
+    auto last_report = std::chrono::steady_clock::now();
+    tools::Telemetry telemetry(rm_drone::get(config, "debug", false));
     std::cout << "Ground mission: move the airframe by hand; waiting for VIO and flight readiness"
               << std::endl;
     while (true) {
+      machine.check_timeout();
+      if (machine.state().status == mission::Status::Failed)
+        throw std::runtime_error(machine.state().error);
       auto frame = camera.read_frame();
       const auto frame_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
         frame.received_at.time_since_epoch()).count();
       const double imu_cutoff_s = frame_ns * 1e-9 + options.calib_camimu_dt;
       while (last_imu_ns < 0 || last_imu_ns * 1e-9 <= imu_cutoff_s) {
-        const auto batch = serial.read_imu();
+        machine.check_timeout();
+        if (machine.state().status == mission::Status::Failed)
+          throw std::runtime_error(machine.state().error);
+        const auto batch = serial.read_imu_for(std::chrono::milliseconds(2000));
         if (batch.received_at_ns <= last_imu_ns) {
           continue;
         }
@@ -130,10 +139,20 @@ static int run_ground_mission(const char *path)
       if (gray.type() != CV_8UC1) cv::cvtColor(frame.image, gray, cv::COLOR_BGR2GRAY);
       vio::feed_frame(manager, frame_ns, gray);
       const auto estimate = vio::get_estimate(manager);
-      if (!estimate || estimate->camera_time_s != frame_ns * 1e-9) continue;
+      if (!estimate || estimate->camera_time_s != frame_ns * 1e-9) {
+        telemetry.publish(frame.image, std::nullopt, "ground_diagnostic",
+          static_cast<int>(machine.state().phase), static_cast<int>(machine.state().status));
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_report >= std::chrono::seconds(2)) {
+          std::cerr << "Ground mission: no current VIO estimate" << std::endl;
+          last_report = now;
+        }
+        continue;
+      }
 
       if (status & io::kFlightFault) {
-        throw std::runtime_error("Flight controller reported a fault");
+        machine.fail("Flight controller reported a fault");
+        throw std::runtime_error(machine.state().error);
       }
       Eigen::Isometry3d local_from_body = Eigen::Isometry3d::Identity();
       local_from_body.linear() = estimate->local_to_imu_rotation.transpose();
@@ -228,7 +247,9 @@ static int run_ground_mission(const char *path)
       }
 
       const auto next = machine.update(feedback);
-      if (machine.state().complete) {
+      telemetry.publish(frame.image, estimate, "ground_diagnostic",
+        static_cast<int>(machine.state().phase), static_cast<int>(machine.state().status));
+      if (machine.state().status == mission::Status::Complete) {
         std::cout << "Ground mission complete. Armor observations: " << armor_count << std::endl;
         return 0;
       }
@@ -273,11 +294,10 @@ int main(int argc, char **argv)
     }
 
     try {
-      const auto config = tools::load(argv[2]);
-      const auto task = mission::load_config(config["hangar_task"]);
-      mission::StateMachine machine;
+      mission::Mission machine(argv[2]);
+      const auto &task = machine.config();
       mission::Feedback feedback;
-      using Action = mission::StateMachine::Action;
+      using Action = mission::Mission::Action;
 
       // Simulate a successful response to each action on the next state update.
       // Keep this branch independent of the camera, VIO and flight-controller I/O.
@@ -322,7 +342,7 @@ int main(int argc, char **argv)
             feedback.touchdown_confirmed = true;
             break;
           case Action::None:
-            if (!machine.state().complete) {
+            if (machine.state().status != mission::Status::Complete) {
               throw std::runtime_error("Mission stopped before completion");
             }
             std::cout << "Mission dry run complete (simulated touchdown)\n";
@@ -343,8 +363,8 @@ int main(int argc, char **argv)
       return 1;
     }
     try {
-      const auto config = tools::load(argv[2]);
-      const auto task = mission::load_config(config["hangar_task"]);
+      mission::Mission machine(argv[2]);
+      const auto &task = machine.config();
       std::cout << "Hangar task parameters valid (no flight commands sent)\n"
                 << "Takeoff relative height: " << task.takeoff_height_m << " m\n"
                 << "Backout distance: " << task.backout_distance_m << " m\n"

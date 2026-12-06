@@ -1,3 +1,11 @@
+debug: false  # true：输出网页调试数据；false：不写快照、不压缩预览图
+
+# 内参标定用的对称圆点板；以下是 SP 示例值，请按实际标定板填写。
+calibration:
+  pattern_cols: 10
+  pattern_rows: 7
+  center_distance_mm: 40.0  # 相邻圆心间距，不是圆的直径
+
 # OpenVINS 参数。相机和 IMU 标定值目前沿用模板，实测后在这里替换。
 vio:
   verbosity: "INFO"
@@ -154,6 +162,7 @@ hangar_task:
   outbound_direction_xy: []
   outbound_distance_m: null
   outbound_hold_s: 3.0
+  diagnostic_timeout_s: 120.0  # 地面诊断总超时，单位秒
   marker_enable_radius_m: null
   position_tolerance_m: null
   yaw_tolerance_deg: null
