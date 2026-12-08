@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--bind", default="127.0.0.1")
+parser.add_argument("--bind", default="0.0.0.0")
 parser.add_argument("--port", type=int, default=8080)
 parser.add_argument("--dir", default="/dev/shm/rm27_debug")
 args = parser.parse_args()

@@ -72,9 +72,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
   target_sources(drone PRIVATE io/serial/serial.cpp)
   target_compile_definitions(drone PRIVATE RM_DRONE_LINUX_UART)
+  add_executable(camera_test src/camera_test.cpp io/camera/camera.cpp)
+  target_include_directories(camera_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(camera_test PRIVATE yaml-cpp Threads::Threads ${OpenCV_LIBS})
+  install(TARGETS camera_test RUNTIME DESTINATION bin)
+
   add_executable(serial_test src/serial_test.cpp io/serial/serial.cpp)
-  target_include_directories(serial_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(serial_test PRIVATE yaml-cpp Threads::Threads)
+  target_include_directories(serial_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(serial_test PRIVATE yaml-cpp Threads::Threads ${OpenCV_LIBS})
   install(TARGETS serial_test RUNTIME DESTINATION bin)
 endif()
 

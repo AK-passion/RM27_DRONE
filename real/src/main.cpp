@@ -102,7 +102,7 @@ static int run_ground_mission(const char *path)
     std::optional<Eigen::Isometry3d> landing_from_local;
     std::uint8_t status = 0;
     auto last_report = std::chrono::steady_clock::now();
-    tools::Telemetry telemetry(rm_drone::get(config, "debug", false));
+    tools::Telemetry telemetry(rm_drone::get(config, "debug", false), "ground_diagnostic", true);
     std::cout << "Ground mission: move the airframe by hand; waiting for VIO and flight readiness"
               << std::endl;
     while (true) {
@@ -140,8 +140,8 @@ static int run_ground_mission(const char *path)
       vio::feed_frame(manager, frame_ns, gray);
       const auto estimate = vio::get_estimate(manager);
       if (!estimate || estimate->camera_time_s != frame_ns * 1e-9) {
-        telemetry.publish(frame.image, std::nullopt, "ground_diagnostic",
-          static_cast<int>(machine.state().phase), static_cast<int>(machine.state().status));
+        telemetry.publish(frame.image, {{"phase", static_cast<double>(machine.state().phase)},
+          {"status", static_cast<double>(machine.state().status)}});
         const auto now = std::chrono::steady_clock::now();
         if (now - last_report >= std::chrono::seconds(2)) {
           std::cerr << "Ground mission: no current VIO estimate" << std::endl;
@@ -247,8 +247,14 @@ static int run_ground_mission(const char *path)
       }
 
       const auto next = machine.update(feedback);
-      telemetry.publish(frame.image, estimate, "ground_diagnostic",
-        static_cast<int>(machine.state().phase), static_cast<int>(machine.state().status));
+      if (telemetry.enabled()) {
+        const auto pose = tools::Telemetry::make_pose(estimate->camera_time_s,
+          estimate->position_in_local_m, estimate->velocity_in_local_m_s,
+          Eigen::Quaterniond(estimate->local_to_imu_rotation.transpose()));
+        telemetry.publish(frame.image, {{"phase", static_cast<double>(machine.state().phase)},
+          {"status", static_cast<double>(machine.state().status)}}, pose, next != action ||
+          machine.state().status != mission::Status::Running);
+      }
       if (machine.state().status == mission::Status::Complete) {
         std::cout << "Ground mission complete. Armor observations: " << armor_count << std::endl;
         return 0;

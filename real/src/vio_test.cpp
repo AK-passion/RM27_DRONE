@@ -232,7 +232,7 @@ int main(int argc, char **argv)
     }
     if (output_path == "auto") output_path = default_output_path(config_path);
     std::cerr << "Config: " << config_path << '\n'
-              << "Trajectory CSV: " << output_path << '\n";
+              << "Trajectory CSV: " << output_path << std::endl;
     const auto config = tools::load(config_path.string());
     const auto camera_config = config["camera"];
     const auto serial_config = config["serial"];
@@ -243,14 +243,22 @@ int main(int argc, char **argv)
       rm_drone::get(camera_config, "rotation_deg", 0));
     io::Serial serial(tools::read<std::string>(serial_config, "device"), tools::read<int>(serial_config, "baud"));
     VioRecorder recorder(output_path);
-    tools::Telemetry telemetry(rm_drone::get(config, "debug", false));
+    tools::Telemetry telemetry(rm_drone::get(config, "debug", false), "vio_test", true);
 
     // 主循环按采集、估计、记录的顺序运行。
     while (true) {
       const auto frame = camera.read_frame();
       const auto estimate = vio.update(frame, serial);
-      telemetry.publish(frame.image, estimate, "vio_test", -1, -1,
-        vio.processing_ms, vio.max_imu_gap_s, vio.skipped_packets);
+      // VIO 输入在入口转换为通用调试位姿，Telemetry 不依赖 OpenVINS。
+      if (telemetry.enabled()) {
+        std::optional<tools::Telemetry::Pose> pose;
+        if (estimate) pose = tools::Telemetry::make_pose(estimate->camera_time_s,
+          estimate->position_in_local_m, estimate->velocity_in_local_m_s,
+          Eigen::Quaterniond(estimate->local_to_imu_rotation.transpose()));
+        telemetry.publish(frame.image, {{"VIO 处理 / ms", vio.processing_ms},
+          {"IMU 最大间隔 / ms", vio.max_imu_gap_s * 1000.0},
+          {"丢弃 IMU 包", static_cast<double>(vio.skipped_packets)}}, pose);
+      }
       recorder.record(frame, estimate, vio);
     }
   } catch (const std::exception &error) {

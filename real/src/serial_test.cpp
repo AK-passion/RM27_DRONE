@@ -1,6 +1,7 @@
 // 中文导读（serial_test）：串口联调入口，显示回传并发送测试包。
 // 通信联调入口：显示飞控回传数据，同时发送循环测试值；实际请求标志见 send 调用。
 #include "tools/config.hpp"
+#include "tools/telemetry.hpp"
 #include "io/serial/serial.hpp"
 
 #include <chrono>
@@ -22,6 +23,8 @@ int main(int argc, char **argv)
     const auto settings = config["serial"];
     io::Serial serial(tools::read<std::string>(settings, "device"), tools::read<int>(settings, "baud"));
 
+    tools::Telemetry telemetry(rm_drone::get(config, "debug", false), "serial_test");
+    std::size_t received = 0;
     int sequence = 1;
     auto next_send = std::chrono::steady_clock::now();
 
@@ -45,6 +48,19 @@ int main(int argc, char **argv)
         for (float component : packet.specific_force_m_s2) std::cout << ',' << component;
         for (float component : packet.world_from_body_wxyz) std::cout << ',' << component;
         std::cout << ',' << static_cast<unsigned>(packet.status_flags) << '\n';
+      }
+      received += batch.packets.size();
+      // 只读展示已收到的 IMU 数据，不改变原有发送、收包和 CRC 逻辑。
+      if (telemetry.enabled() && !batch.packets.empty()) {
+        const auto &packet = batch.packets.back();
+        telemetry.publish({}, {{"接收包数", static_cast<double>(received)},
+          {"gx / rad/s", packet.angular_velocity_rad_s[0]},
+          {"gy / rad/s", packet.angular_velocity_rad_s[1]},
+          {"gz / rad/s", packet.angular_velocity_rad_s[2]},
+          {"ax / m/s²", packet.specific_force_m_s2[0]},
+          {"ay / m/s²", packet.specific_force_m_s2[1]},
+          {"az / m/s²", packet.specific_force_m_s2[2]},
+          {"接收状态位", static_cast<double>(packet.status_flags)}});
       }
       std::cout.flush();
     }

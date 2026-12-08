@@ -66,6 +66,18 @@ VIO CSV 默认保存在 `real/assets/record/`，文件名为 `vio_年月日_时�
 
 串口联调程序 `serial_test` 会发送循环测试数据，应在拆桨、飞控禁止执行运动指令的台架环境使用。
 
+## 相机测试
+
+停止其他占用相机的程序。独立构建并从仓库根目录运行，不需要 VIO 或飞控：
+
+```bash
+cmake -S real -B real/build -DRM_ENABLE_VIO=OFF -DRM_ENABLE_OPENVINO=OFF
+cmake --build real/build --target camera_test --parallel 1
+timeout 30s ./real/build/camera_test --width=640 --height=480
+```
+
+分辨率是示例；若配置已填写正确尺寸，可省略宽高参数。终端会显示实际图像尺寸、通道、消费帧率及最大帧间隔，10 秒后保存最新一张未去畸变的图像（已按 `camera.rotation_deg` 旋转）至 `real/assets/record/camera_test.png`。再次测试会覆盖这张快照；可用 `--output=其他路径.png` 保留旧图。可用 `--device=/dev/videoN` 指定相机节点。若读帧一直阻塞，外部 timeout 可防止无限等待。
+
 ## 相机内参标定
 
 参考 `sp_vision` 的对称圆点板流程。先在 `main.yaml` 的 `calibration` 段填写实际横向/纵向圆点数和相邻圆心距（mm）。用同一相机、同一分辨率和焦距采集 15–25 张原始图片，覆盖画面中央和边缘，并改变距离与倾角。程序至少需要 10 张识别成功的图片。
@@ -87,13 +99,17 @@ cmake --build real/build --target capture calibrate_camera --parallel 1
 
 ```bash
 # 终端 1：只读网页服务
-python3 real/debug/server.py --bind 0.0.0.0
+python3 real/debug/server.py
 
 # 终端 2：启用 VIO 调试快照
 ./real/build/vio_test real/configs/main.yaml
 ```
 
-电脑浏览器打开 `http://开发板IP:8080`。地面任务诊断模式同样支持
+电脑浏览器打开 `http://开发板IP:8080`。相机测试也支持同一个网页：
+`./real/build/camera_test --width=640 --height=480 --seconds=120`，
+页面将自动切换为大图预览及相机统计；没有位姿的程序不会显示三维轨迹。
+串口台架测试 `serial_test` 开启 debug 时显示已收到的 IMU 数值和包数，不接入图像或位姿。
+地面任务诊断模式同样支持
 `./real/build/drone --ground-mission real/configs/main.yaml`。
 一次只运行一个采集程序，避免争用相机、串口及快照文件。网页只读取快照，
 不发送控制指令；仅在可信局域网使用，不向互联网开放端口。调试快照放在 RAM 中，
