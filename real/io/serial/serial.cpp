@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <limits>
 #include <cerrno>
 #include <chrono>
@@ -22,11 +21,17 @@
 namespace io {
 namespace {
 
+// 定点数编码仅用于线路传输，业务接口仍使用 SI 单位的浮点数。
+constexpr float kGyroScale = 500.0f;
+constexpr float kAccelScale = 100.0f;
+constexpr float kQuaternionScale = 10000.0f;
+constexpr double kCommandScale = 1000.0;  // 速度 (m/s) 和航向 (rad)
+
 class RxDecoder {
  public:
-  // AK + IMU 6 x f32 + attitude 4 x f32 + status u8 + CRC16.
+  // AK + IMU 6 x i16 + attitude 4 x i16 + status u8 + CRC16.
   // 接收包固定长度包括帧头、IMU、四元数、状态位和校验。
-  static constexpr std::size_t packet_size = 45;
+  static constexpr std::size_t packet_size = 25;
 
   std::vector<RxPacket> feed(const std::uint8_t *data, std::size_t size) {
     std::vector<RxPacket> decoded;
@@ -45,19 +50,16 @@ class RxDecoder {
       }
 
       RxPacket packet{};
-      bool valid = true;
       for (std::size_t axis = 0; axis < 3; ++axis) {
-        packet.angular_velocity_rad_s[axis] = read_float(2 + 4 * axis);
-        packet.specific_force_m_s2[axis] = read_float(14 + 4 * axis);
-        valid &= std::isfinite(packet.angular_velocity_rad_s[axis]) &&
-                 std::isfinite(packet.specific_force_m_s2[axis]);
+        packet.angular_velocity_rad_s[axis] = read_i16(2 + 2 * axis) / kGyroScale;
+        packet.specific_force_m_s2[axis] = read_i16(8 + 2 * axis) / kAccelScale;
       }
-      packet.status_flags = bytes_[42];
+      packet.status_flags = bytes_[22];
       const bool attitude_valid = (packet.status_flags & kAttitudeValid) != 0;
       double quaternion_norm_squared = 0.0;
       if (attitude_valid) {
         for (std::size_t axis = 0; axis < packet.world_from_body_wxyz.size(); ++axis) {
-          const float component = read_float(26 + 4 * axis);
+          const float component = read_i16(14 + 2 * axis) / kQuaternionScale;
           packet.world_from_body_wxyz[axis] = component;
           quaternion_norm_squared += static_cast<double>(component) * component;
         }
@@ -67,7 +69,7 @@ class RxDecoder {
         packet.world_from_body_wxyz.fill(0.0f);
         packet.status_flags &= static_cast<std::uint8_t>(~kAttitudeValid);
       }
-      if (valid) decoded.push_back(packet);
+      decoded.push_back(packet);
       used_ = 0;
     }
     return decoded;
@@ -83,12 +85,11 @@ class RxDecoder {
     return value;
   }
 
-  float read_float(std::size_t offset) const {
-    static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
-    const auto bits = read_le<std::uint32_t>(offset);
-    float value;
-    std::memcpy(&value, &bits, sizeof(value));
-    return value;
+  // 按小端序读取有符号 16 位补码，显式扩展符号，避免依赖主机字节序。
+  std::int32_t read_i16(std::size_t offset) const {
+    const auto bits = read_le<std::uint16_t>(offset);
+    return bits < 0x8000u ? static_cast<std::int32_t>(bits) :
+      static_cast<std::int32_t>(bits) - 0x10000;
   }
 
   void resync() {
@@ -224,14 +225,13 @@ Serial::ImuBatch Serial::read_imu_for(std::chrono::milliseconds timeout)
 
 void Serial::send(const TxPacket &packet)
 {
-  static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
   if ((packet.request_flags & (kTakeoffRequest | kLandRequest)) ==
       (kTakeoffRequest | kLandRequest)) {
     throw std::invalid_argument("Takeoff and land requests are mutually exclusive");
   }
   const std::array<float, 4> targets{packet.vx, packet.vy, packet.vz, packet.yaw_rad};
-  // AK + velocity/yaw 4 x f32 + request u8 + CRC16.
-  std::array<std::uint8_t, 21> frame{};
+  // AK + velocity/yaw 4 x i16 + request u8 + CRC16.
+  std::array<std::uint8_t, 13> frame{};
   std::copy(kPacketHeader.begin(), kPacketHeader.end(), frame.begin());
 
   std::size_t offset = kPacketHeader.size();
@@ -239,11 +239,15 @@ void Serial::send(const TxPacket &packet)
     if (!std::isfinite(component)) {
       throw std::invalid_argument("Velocity and yaw targets must be finite");
     }
-    std::uint32_t bits;
-    std::memcpy(&bits, &component, sizeof(bits));
-    for (std::size_t i = 0; i < sizeof(bits); ++i) {
-      frame[offset++] = static_cast<std::uint8_t>(bits >> (8 * i));
+    // 四舍五入到最近的定点数；超出范围直接拒绝，禁止整数回绕。
+    const double encoded = std::round(static_cast<double>(component) * kCommandScale);
+    if (encoded < std::numeric_limits<std::int16_t>::min() ||
+        encoded > std::numeric_limits<std::int16_t>::max()) {
+      throw std::out_of_range("Velocity or yaw outside int16 wire range");
     }
+    const auto bits = static_cast<std::uint16_t>(static_cast<std::int16_t>(encoded));
+    frame[offset++] = static_cast<std::uint8_t>(bits & 0xffu);
+    frame[offset++] = static_cast<std::uint8_t>(bits >> 8);
   }
 
   frame[offset++] = packet.request_flags;

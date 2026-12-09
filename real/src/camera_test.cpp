@@ -77,7 +77,8 @@ int main(int argc, char **argv)
     double max_gap_ms = 0.0, fps = 0.0;
     cv::Mat latest = first.image;
     telemetry.publish(latest, {{"宽度 / px", static_cast<double>(width)},
-      {"高度 / px", static_cast<double>(height)}, {"通道", static_cast<double>(latest.channels())}});
+      {"高度 / px", static_cast<double>(height)}, {"通道", static_cast<double>(latest.channels())},
+      {"帧数", 0.0}, {"FPS", 0.0}, {"最大帧间隔 / ms", 0.0}});
     while (std::chrono::duration<double>(Clock::now() - start).count() < seconds) {
       const auto frame = camera.read_frame();
       if (frame.image.empty() || frame.image.size() != first.image.size())

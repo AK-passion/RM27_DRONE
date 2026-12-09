@@ -34,6 +34,7 @@ enum FlightRequest : std::uint8_t {
   kLandRequest = 1u << 3,
 };
 
+// 接收包解码后的业务数据，浮点 SI 单位；线路采用 int16 定点数。
 struct RxPacket {
   std::array<float, 3> angular_velocity_rad_s;
   std::array<float, 3> specific_force_m_s2;
@@ -42,6 +43,7 @@ struct RxPacket {
   std::uint8_t status_flags;
 };
 
+// 发送包的业务接口仍是浮点 SI 单位，send() 统一转换为 int16。
 struct TxPacket {
   // Linear velocity in the flight controller's world axes after alignment.
   float vx;

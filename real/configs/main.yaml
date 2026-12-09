@@ -1,4 +1,4 @@
-debug: false  # true：输出网页调试数据；false：不写快照、不压缩预览图
+debug: false  # true：启动 Foxglove；false：不启动服务、不编码调试图像
 
 # 内参标定用的对称圆点板；以下是 SP 示例值，请按实际标定板填写。
 calibration:

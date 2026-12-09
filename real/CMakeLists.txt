@@ -10,6 +10,7 @@ endif()
 
 option(RM_ENABLE_OPENVINO "Build the YOLO11 armor backend with OpenVINO" ON)
 option(RM_ENABLE_VIO "Build the OpenVINS adapter" OFF)
+option(RM_ENABLE_FOXGLOVE "Build Foxglove live diagnostics" OFF)
 
 find_package(Eigen3 REQUIRED)
 find_package(yaml-cpp REQUIRED)
@@ -19,6 +20,17 @@ if(RM_ENABLE_VIO)
 endif()
 find_package(OpenCV 4 REQUIRED COMPONENTS ${OPENCV_COMPONENTS})
 find_package(Threads REQUIRED)
+
+# 调试后端独立构建，不让 Foxglove 依赖进入业务模块。
+add_library(rm_telemetry STATIC tools/telemetry.cpp)
+target_include_directories(rm_telemetry PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(rm_telemetry PUBLIC ${OpenCV_LIBS})
+if(RM_ENABLE_FOXGLOVE)
+  find_package(foxglove-sdk CONFIG REQUIRED)
+  foxglove_sdk_add_cpp_library(foxglove_cpp TYPE STATIC REMOTE_ACCESS OFF)
+  target_compile_definitions(rm_telemetry PRIVATE RM_HAVE_FOXGLOVE)
+  target_link_libraries(rm_telemetry PRIVATE foxglove_cpp Threads::Threads)
+endif()
 
 # ---------------------------------------------------------------------------
 # Core non-ROS modules. Include root is real/ so headers use "tasks/...".
@@ -62,7 +74,7 @@ add_executable(drone
   tasks/mission/mission.cpp
   io/camera/camera.cpp)
 target_include_directories(drone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(drone PRIVATE rm_vision Threads::Threads)
+target_link_libraries(drone PRIVATE rm_vision rm_telemetry Threads::Threads)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(capture calibration/capture.cpp io/camera/camera.cpp)
@@ -74,12 +86,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions(drone PRIVATE RM_DRONE_LINUX_UART)
   add_executable(camera_test src/camera_test.cpp io/camera/camera.cpp)
   target_include_directories(camera_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-  target_link_libraries(camera_test PRIVATE yaml-cpp Threads::Threads ${OpenCV_LIBS})
+  target_link_libraries(camera_test PRIVATE rm_telemetry yaml-cpp Threads::Threads ${OpenCV_LIBS})
   install(TARGETS camera_test RUNTIME DESTINATION bin)
+
+  # 独立视觉观测，不链接 Serial 或 OpenVINS。
+  foreach(visual_test armor_test aruco_test)
+    add_executable(${visual_test} src/${visual_test}.cpp io/camera/camera.cpp)
+    target_link_libraries(${visual_test} PRIVATE rm_vision rm_telemetry Threads::Threads)
+    install(TARGETS ${visual_test} RUNTIME DESTINATION bin)
+  endforeach()
 
   add_executable(serial_test src/serial_test.cpp io/serial/serial.cpp)
   target_include_directories(serial_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-  target_link_libraries(serial_test PRIVATE yaml-cpp Threads::Threads ${OpenCV_LIBS})
+  target_link_libraries(serial_test PRIVATE rm_telemetry yaml-cpp Threads::Threads ${OpenCV_LIBS})
   install(TARGETS serial_test RUNTIME DESTINATION bin)
 endif()
 
@@ -114,7 +133,7 @@ if(RM_ENABLE_VIO)
     target_compile_definitions(drone PRIVATE RM_DRONE_GROUND_MISSION)
     target_link_libraries(drone PRIVATE rm_vio)
     add_executable(vio_test src/vio_test.cpp io/camera/camera.cpp io/serial/serial.cpp)
-    target_link_libraries(vio_test PRIVATE rm_vio yaml-cpp Threads::Threads)
+    target_link_libraries(vio_test PRIVATE rm_vio rm_telemetry yaml-cpp Threads::Threads)
     install(TARGETS vio_test RUNTIME DESTINATION bin)
   endif()
 endif()

@@ -93,27 +93,58 @@ cmake --build real/build --target capture calibrate_camera --parallel 1
 
 采图时先停止其它占用 USB 相机的程序。`capture` 只保存识别到圆点板的帧，并已按运行时方向旋转。若用其它方式采图，原始图片默认按 `camera.rotation_deg` 旋转；如果输入已经按运行时方向旋转过，追加 `--oriented=true`。终端输出每张图的重投影误差和可复制到 `camera:` 下的内参、四参数畸变与分辨率。不会自动改写配置，也不会读取 IMU 或求相机–IMU 外参。
 
-## 局域网调试
+## 局域网调试（Foxglove）
 
-先在 `real/configs/main.yaml` 中把 `debug: false` 改为 `debug: true`。开发板与电脑连接同一局域网，在开发板上分别开启两个终端，从仓库根目录执行：
+使用官方 C++ SDK，不需要 ROS 或 Python 网页服务。香橙派 ARM64 下载并解压 SDK：
 
 ```bash
-# 终端 1：只读网页服务
-python3 real/debug/server.py
-
-# 终端 2：启用 VIO 调试快照
-./real/build/vio_test real/configs/main.yaml
+mkdir -p "$HOME/foxglove-sdk"
+curl -fL 'https://github.com/foxglove/foxglove-sdk/releases/download/sdk%2Fv0.24.0/foxglove-v0.24.0-cpp-aarch64-unknown-linux-gnu.zip' -o /tmp/foxglove-sdk.zip
+unzip -o /tmp/foxglove-sdk.zip -d "$HOME/foxglove-sdk"
+cmake -S real -B real/build-vio -DRM_ENABLE_VIO=ON -DRM_ENABLE_OPENVINO=OFF \
+  -DRM_ENABLE_FOXGLOVE=ON -DCMAKE_PREFIX_PATH="$HOME/foxglove-sdk/foxglove"
+cmake --build real/build-vio --target vio_test camera_test serial_test armor_test aruco_test drone --parallel 1
 ```
 
-电脑浏览器打开 `http://开发板IP:8080`。相机测试也支持同一个网页：
-`./real/build/camera_test --width=640 --height=480 --seconds=120`，
-页面将自动切换为大图预览及相机统计；没有位姿的程序不会显示三维轨迹。
-串口台架测试 `serial_test` 开启 debug 时显示已收到的 IMU 数值和包数，不接入图像或位姿。
-地面任务诊断模式同样支持
-`./real/build/drone --ground-mission real/configs/main.yaml`。
-一次只运行一个采集程序，避免争用相机、串口及快照文件。网页只读取快照，
-不发送控制指令；仅在可信局域网使用，不向互联网开放端口。调试快照放在 RAM 中，
-`debug: false` 或未配置时不输出快照。网页服务仍需单独启动。浏览器从打开时开始累计轨迹；完整 VIO 记录仍保存在 CSV。
+将 `real/configs/main.yaml` 中的 `debug` 改为 `true`，运行现有程序即可启动调试服务。例如：
+
+```bash
+./real/build-vio/camera_test --width=640 --height=480 --seconds=120
+# 或运行 VIO 调试程序
+./real/build-vio/vio_test real/configs/main.yaml
+```
+
+电脑打开 [Foxglove](https://foxglove.dev/)，选择 Foxglove WebSocket，连接 `ws://开发板IP:8765`。
+
+| 面板 | Topic |
+|---|---|
+| Image | `/camera/image` |
+| Raw Messages / Plot | `/metrics`（数值、定位有效性、位置和速度） |
+| Raw Messages / Plot | `/system`（CPU、内存、温度、JPEG 编码耗时与图像带宽） |
+| 3D | `/vio/transform`、`/vio/trajectory`（固定坐标系 `vio_local`） |
+| 3D | `/vision/scene`（视觉测试，固定坐标系 `body`） |
+
+系统监控每秒独立采样一次；系统 CPU 为全部核心的总占用比例（0–100%），进程 CPU 以单核 100% 为基准（可超过 100%）。内存使用 MiB，温度单位为 ℃。图像带宽仅统计 JPEG 有效载荷，不包含网络协议开销；无法读取的指标不发送。
+
+相机测试和串口测试没有 VIO 轨迹。轨迹最多保留 1000 个降采样点，完整记录仍在 CSV 中。
+图像预览最多 2 FPS，数值通常 4 Hz，状态变化可立即发布。没有客户端时不编码图像。
+串口测试和地面任务诊断的业务逻辑保持不变；Foxglove 仅提供只读诊断。
+一次只运行一个采集程序；服务监听 8765，只在可信局域网使用。
+`debug: false` 不启动服务；不需要 SDK 时可用 `RM_ENABLE_FOXGLOVE=OFF` 构建。
+当前 SDK 接入仍需香橙派编译及实际连接验证。
+
+## 独立视觉测试
+
+使用实际标定的相机内参、畸变、分辨率，以及相机光学系到 FLU 机体系的 `camera.T_body_from_camera`。无需 IMU、串口或 VIO。
+
+```bash
+cmake --build real/build-vio --target armor_test aruco_test --parallel 1
+./real/build-vio/armor_test
+# 或
+./real/build-vio/aruco_test
+```
+
+开启 debug 后，在 Foxglove 添加 Image（`/camera/image`）和 3D（`/vision/scene`，固定坐标系 `body`）。模型为尺寸示意，机身并非实际 CAD 模型；目标丢失后不保留旧目标。两个程序只进行观测和显示，不发送飞控指令。
 
 ## 配置
 
