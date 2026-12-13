@@ -5,6 +5,8 @@
 #include "io/camera/camera.hpp"
 #include "io/serial/serial.hpp"
 #include "tasks/vio/vio.hpp"
+#include "tasks/localization/marker.hpp"
+#include "tasks/vision/solver.hpp"
 
 #include "core/VioManager.h"
 
@@ -30,6 +32,7 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr const char *keys =
+  "{all-vision | false | Run armor and ArUco diagnostics on each VIO frame }"
   "{help h usage ? |                       | Show command-line help }"
   "{@config-path   | real/configs/main.yaml | YAML configuration path }"
   "{@output-csv    | auto                   | CSV output path (auto: real/assets/record) }";
@@ -216,14 +219,15 @@ int main(int argc, char **argv)
 
   fs::path config_path = cli.get<std::string>(0);
   fs::path output_path = cli.get<std::string>(1);
-  if (argc > 3 || !cli.check() || config_path.empty() || output_path.empty()) {
+  const bool all_vision = cli.get<bool>("all-vision");
+  if (!cli.check() || config_path.empty() || output_path.empty()) {
     cli.printErrors();
     cli.printMessage();
     return 1;
   }
 
   try {
-    if (argc == 1 && !fs::is_regular_file(config_path)) {
+    if (!cli.has("@config-path") && !fs::is_regular_file(config_path)) {
       if (fs::is_regular_file("configs/main.yaml")) {
         config_path = "configs/main.yaml";
       } else if (fs::is_regular_file("../configs/main.yaml")) {
@@ -245,6 +249,28 @@ int main(int argc, char **argv)
     VioRecorder recorder(output_path);
     tools::Telemetry telemetry(rm_drone::get(config, "debug", false), "vio_test", true);
 
+    // 可选台架压测共用相机。三个模块在同一线程按顺序处理同一帧。
+    std::optional<vision::Detector> detector;
+    std::optional<vision::Solver> solver;
+    rm_drone::CameraCalibration calibration;
+    int dictionary = 0, marker_id = 0;
+    float marker_side = 0;
+    if (all_vision) {
+      std::string error;
+      if (!rm_drone::loadCameraCalibration(config_path.string(), calibration, &error))
+        throw std::invalid_argument(error);
+      detector.emplace(config_path.string());
+      solver.emplace(config_path.string());
+      const auto settings = config["vision"];
+      dictionary = tools::read<int>(settings, "landing_dictionary_id");
+      marker_id = tools::read<int>(settings, "landing_marker_id");
+      marker_side = tools::read<float>(settings, "landing_marker_side_m");
+      if (!std::isfinite(marker_side) || marker_side <= 0)
+        throw std::invalid_argument("landing_marker_side_m must be positive and finite");
+      std::cerr << "All-vision bench test enabled\n";
+    }
+    auto last_vision_report = std::chrono::steady_clock::now();
+
     // 主循环按采集、估计、记录的顺序运行。
     while (true) {
       const auto frame = camera.read_frame();
@@ -258,6 +284,25 @@ int main(int argc, char **argv)
         telemetry.publish(frame.image, {{"VIO 处理 / ms", vio.processing_ms},
           {"IMU 最大间隔 / ms", vio.max_imu_gap_s * 1000.0},
           {"丢弃 IMU 包", static_cast<double>(vio.skipped_packets)}}, pose);
+      }
+      if (all_vision) {
+        const auto start = std::chrono::steady_clock::now();
+        cv::Mat color = frame.image;
+        if (color.channels() == 1) cv::cvtColor(frame.image, color, cv::COLOR_GRAY2BGR);
+        const auto armors = solver->solve(detector->detect(color),
+          std::chrono::duration<double>(frame.received_at.time_since_epoch()).count());
+        const auto armor_done = std::chrono::steady_clock::now();
+        const auto marker = landing::detect_marker(frame.image, calibration.intrinsics,
+          calibration.distortion, dictionary, marker_id, marker_side);
+        const auto marker_done = std::chrono::steady_clock::now();
+        if (marker_done - last_vision_report >= std::chrono::seconds(1)) {
+          std::cerr << "armor_poses=" << armors.armors.size()
+                    << " marker_pose=" << marker.has_value()
+                    << " armor_ms=" << std::chrono::duration<double, std::milli>(armor_done - start).count()
+                    << " aruco_ms=" << std::chrono::duration<double, std::milli>(marker_done - armor_done).count()
+                    << '\n';
+          last_vision_report = marker_done;
+        }
       }
       recorder.record(frame, estimate, vio);
     }
