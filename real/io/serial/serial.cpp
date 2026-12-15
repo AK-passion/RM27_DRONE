@@ -22,90 +22,7 @@ namespace io {
 namespace {
 
 // 定点数编码仅用于线路传输，业务接口仍使用 SI 单位的浮点数。
-constexpr float kGyroScale = 500.0f;
-constexpr float kAccelScale = 100.0f;
-constexpr float kQuaternionScale = 10000.0f;
 constexpr double kCommandScale = 1000.0;  // 速度 (m/s) 和航向 (rad)
-
-class RxDecoder {
- public:
-  // AK + IMU 6 x i16 + attitude 4 x i16 + status u8 + CRC16.
-  // 接收包固定长度包括帧头、IMU、四元数、状态位和校验。
-  static constexpr std::size_t packet_size = 25;
-
-  std::vector<RxPacket> feed(const std::uint8_t *data, std::size_t size) {
-    std::vector<RxPacket> decoded;
-    for (std::size_t i = 0; i < size; ++i) {
-      if (used_ == 0 && data[i] != kPacketHeader[0]) continue;
-      if (used_ == 1 && data[i] != kPacketHeader[1]) {
-        used_ = data[i] == kPacketHeader[0] ? 1 : 0;
-        continue;
-      }
-      bytes_[used_++] = data[i];
-      if (used_ != packet_size) continue;
-
-      if (tools::crc16(bytes_.data(), packet_size - 2) != read_le<std::uint16_t>(packet_size - 2)) {
-        resync();
-        continue;
-      }
-
-      RxPacket packet{};
-      for (std::size_t axis = 0; axis < 3; ++axis) {
-        packet.angular_velocity_rad_s[axis] = read_i16(2 + 2 * axis) / kGyroScale;
-        packet.specific_force_m_s2[axis] = read_i16(8 + 2 * axis) / kAccelScale;
-      }
-      packet.status_flags = bytes_[22];
-      const bool attitude_valid = (packet.status_flags & kAttitudeValid) != 0;
-      double quaternion_norm_squared = 0.0;
-      if (attitude_valid) {
-        for (std::size_t axis = 0; axis < packet.world_from_body_wxyz.size(); ++axis) {
-          const float component = read_i16(14 + 2 * axis) / kQuaternionScale;
-          packet.world_from_body_wxyz[axis] = component;
-          quaternion_norm_squared += static_cast<double>(component) * component;
-        }
-      }
-      if (!attitude_valid || !std::isfinite(quaternion_norm_squared) ||
-          std::abs(quaternion_norm_squared - 1.0) > 0.02) {
-        packet.world_from_body_wxyz.fill(0.0f);
-        packet.status_flags &= static_cast<std::uint8_t>(~kAttitudeValid);
-      }
-      decoded.push_back(packet);
-      used_ = 0;
-    }
-    return decoded;
-  }
-
- private:
-  template<typename UInt>
-  UInt read_le(std::size_t offset) const {
-    UInt value = 0;
-    for (std::size_t i = 0; i < sizeof(UInt); ++i) {
-      value |= static_cast<UInt>(bytes_[offset + i]) << (8 * i);
-    }
-    return value;
-  }
-
-  // 按小端序读取有符号 16 位补码，显式扩展符号，避免依赖主机字节序。
-  std::int32_t read_i16(std::size_t offset) const {
-    const auto bits = read_le<std::uint16_t>(offset);
-    return bits < 0x8000u ? static_cast<std::int32_t>(bits) :
-      static_cast<std::int32_t>(bits) - 0x10000;
-  }
-
-  void resync() {
-    for (std::size_t i = 1; i + 1 < packet_size; ++i) {
-      if (bytes_[i] == kPacketHeader[0] && bytes_[i + 1] == kPacketHeader[1]) {
-        std::copy(bytes_.begin() + i, bytes_.end(), bytes_.begin());
-        used_ = packet_size - i;
-        return;
-      }
-    }
-    used_ = bytes_.back() == kPacketHeader[0] ? 1 : 0;
-  }
-
-  std::array<std::uint8_t, packet_size> bytes_{};
-  std::size_t used_ = 0;
-};
 
 [[noreturn]] void fail(const char *message)
 {
@@ -126,8 +43,8 @@ speed_t baud_rate(int baud)
 
 }  // namespace
 
-Serial::Serial(const std::string &device, int baud, ReceiveMode mode)
-    : fd_(::open(device.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC)), mode_(mode)
+Serial::Serial(const std::string &device, int baud, ReceiveMode mode, ProtocolVersion version)
+    : fd_(::open(device.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC)), mode_(mode), version_(version)
 {
   if (fd_ < 0) fail("Open UART");
   try {
@@ -178,7 +95,7 @@ Serial::Input Serial::read_bytes() const
 void Serial::receive()
 {
   // 解码器跨 read 调用保留半包状态，支持分包和连续多个包。
-  RxDecoder decoder;
+  RxDecoder decoder(version_);
   try {
     while (!stopping_) {
       pollfd port{fd_, POLLIN, 0};
@@ -199,7 +116,7 @@ void Serial::receive()
 
       const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
         received_at.time_since_epoch()).count();
-      // 同批数据共用主机收包时间。协议目前没有单独的传感器采样时刻。
+      // 同批数据共用主机收包时间；v2 每个包另有自己的 sample_timestamp_ns。
       pending_batches_.push(ImuBatch{ns, std::move(packets)});
     }
   } catch (...) {

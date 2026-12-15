@@ -153,6 +153,9 @@ vio:
 serial:
   device: "/dev/ttyS2"
   baud: 115200
+  # 接收协议版本：2 = 38 字节帧（带 sequence 和 sample_timestamp_ns），
+  # 1 = 旧的 25 字节帧。发送帧始终是 13 字节，不受此开关影响。
+  protocol_version: 2
 
 # 机库任务参数。null 由你按场地填写，距离单位是米，角度是度。
 # 机库坐标系固定。水平方向 [x, y] 从出库观察点起算。
@@ -215,6 +218,33 @@ camera:
     - [-1.0, 0.0, 0.0, 0.025]
     - [0.0, -0.796083799, -0.605186406, 0.008]
     - [0.0, 0.0, 0.0, 1.0]
+
+# M1 strike: fixed target, VIO local frame, velocity/yaw command to the FC.
+# The aircraft must already be airborne/hovering; no takeoff or land requests.
+strike:
+  standoff_m: 1.2
+  approach_gain: 1.0
+  approach_speed_m_s: 0.6
+  approach_tolerance_m: 0.12
+  terminal_speed_m_s: 0.6
+  lateral_gain: 1.5
+  max_terminal_speed_m_s: 0.9
+  impact_distance_m: 0.10
+  impact_accel_threshold_m_s2: 3.0
+  impact_timeout_s: 2.5
+  egress_distance_m: 0.5
+  egress_speed_m_s: 0.4
+  egress_timeout_s: 3.0
+  target_timeout_s: 0.25
+  target_confirm_frames: 5
+  target_max_age_s: 0.5
+  target_position_gate_m: 0.25
+  target_normal_gate_deg: 20.0
+  target_min_distance_m: 0.2
+  target_max_distance_m: 6.0
+  target_position_alpha: 0.35
+  target_normal_alpha: 0.25
+  target_max_reprojection_error: 3.0
 
 # 以下是仍有对应源码、尚未接到当前可执行入口的模块参数。
 # 视觉检测与墙码观测模块参数，包括模型、筛选阈值和墙码尺寸。

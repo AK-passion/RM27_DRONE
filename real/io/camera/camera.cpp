@@ -1,23 +1,313 @@
-// 中文导读（camera）：后台采集 USB 相机最新帧并附带主机接收时间。
+// 中文导读（camera）：后台采集 USB 相机最新帧并附带采集时间戳。
+// Linux 直接使用 V4L2 取帧并读取缓冲时间戳；其他平台退回 OpenCV VideoCapture。
 // 采集实现：只保留最新帧以限制延迟，采集线程的异常在读取端重新抛出。
 #include "io/camera/camera.hpp"
 
 #include <stdexcept>
 #include <utility>
 
+#ifdef __linux__
+#include <cerrno>
+#include <cstdint>
+#include <cstring>
+#include <fcntl.h>
+#include <linux/videodev2.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <vector>
+
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+#else
+#include <opencv2/videoio.hpp>
+#endif
+
 namespace io {
 
+#ifdef __linux__
+namespace {
+
+int xioctl(int fd, unsigned long request, void *argument)
+{
+  int result;
+  do {
+    result = ::ioctl(fd, request, argument);
+  } while (result == -1 && errno == EINTR);
+  return result;
+}
+
+[[noreturn]] void throw_errno(int error, const std::string &message)
+{
+  throw std::runtime_error(message + ": " + std::strerror(error));
+}
+
+}  // namespace
+
+// Linux 实现：单平面 V4L2 采集 + mmap 缓冲，帧时间取自驱动缓冲时间戳。
+struct Camera::Impl {
+  struct Buffer {
+    void *data = nullptr;
+    std::size_t length = 0;
+  };
+
+  int fd = -1;
+  std::vector<Buffer> buffers;
+  std::uint32_t pixel_format = 0;
+  int width = 0;
+  int height = 0;
+  std::size_t bytes_per_line = 0;
+  bool streaming = false;
+
+  Impl(const std::string &device, int requested_width, int requested_height)
+  {
+    try {
+      open(device, requested_width, requested_height);
+    } catch (...) {
+      // 构造失败时析构函数不会运行，先自行释放已占用的资源。
+      close();
+      throw;
+    }
+  }
+
+  ~Impl() { close(); }
+
+  Impl(const Impl &) = delete;
+  Impl &operator=(const Impl &) = delete;
+
+  void open(const std::string &device, int requested_width, int requested_height)
+  {
+    fd = ::open(device.c_str(), O_RDWR | O_NONBLOCK);
+    if (fd < 0) {
+      const int error = errno;
+      throw_errno(error, "Cannot open USB camera: " + device);
+    }
+
+    v4l2_capability capability{};
+    if (xioctl(fd, VIDIOC_QUERYCAP, &capability) < 0) {
+      const int error = errno;
+      throw_errno(error, "Cannot query USB camera capabilities: " + device);
+    }
+    const std::uint32_t capabilities =
+      (capability.capabilities & V4L2_CAP_DEVICE_CAPS) != 0 ?
+      capability.device_caps : capability.capabilities;
+    if ((capabilities & V4L2_CAP_VIDEO_CAPTURE) == 0 ||
+        (capabilities & V4L2_CAP_STREAMING) == 0) {
+      throw std::runtime_error(
+        "USB camera does not support V4L2 video capture streaming: " + device);
+    }
+
+    // 优先 MJPG，其次 YUYV；驱动必须给出请求的格式和分辨率。
+    const std::uint32_t candidates[] = {V4L2_PIX_FMT_MJPEG, V4L2_PIX_FMT_YUYV};
+    v4l2_format format{};
+    bool negotiated = false;
+    for (const auto candidate : candidates) {
+      v4l2_format attempt{};
+      attempt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+      attempt.fmt.pix.width = static_cast<std::uint32_t>(requested_width);
+      attempt.fmt.pix.height = static_cast<std::uint32_t>(requested_height);
+      attempt.fmt.pix.pixelformat = candidate;
+      attempt.fmt.pix.field = V4L2_FIELD_NONE;
+      if (xioctl(fd, VIDIOC_S_FMT, &attempt) == 0 &&
+          attempt.fmt.pix.pixelformat == candidate &&
+          attempt.fmt.pix.width == static_cast<std::uint32_t>(requested_width) &&
+          attempt.fmt.pix.height == static_cast<std::uint32_t>(requested_height)) {
+        format = attempt;
+        negotiated = true;
+        break;
+      }
+    }
+    if (!negotiated) {
+      throw std::runtime_error("USB camera does not support MJPG or YUYV at " +
+        std::to_string(requested_width) + "x" + std::to_string(requested_height) + ": " + device);
+    }
+    pixel_format = format.fmt.pix.pixelformat;
+    width = requested_width;
+    height = requested_height;
+    bytes_per_line = format.fmt.pix.bytesperline;
+    if (pixel_format == V4L2_PIX_FMT_YUYV &&
+        bytes_per_line < static_cast<std::size_t>(width) * 2) {
+      // 个别驱动不填 bytesperline；YUYV 紧密打包时每像素 2 字节。
+      bytes_per_line = static_cast<std::size_t>(width) * 2;
+    }
+
+    v4l2_requestbuffers request{};
+    request.count = 4;
+    request.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    request.memory = V4L2_MEMORY_MMAP;
+    if (xioctl(fd, VIDIOC_REQBUFS, &request) < 0) {
+      const int error = errno;
+      throw_errno(error, "Cannot request V4L2 capture buffers: " + device);
+    }
+    if (request.count < 2) {
+      throw std::runtime_error("USB camera returned fewer than two capture buffers: " + device);
+    }
+    buffers.resize(request.count);
+    for (std::uint32_t index = 0; index < request.count; ++index) {
+      v4l2_buffer buffer{};
+      buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+      buffer.memory = V4L2_MEMORY_MMAP;
+      buffer.index = index;
+      if (xioctl(fd, VIDIOC_QUERYBUF, &buffer) < 0) {
+        const int error = errno;
+        throw_errno(error, "Cannot query V4L2 capture buffer: " + device);
+      }
+      buffers[index].length = buffer.length;
+      buffers[index].data = ::mmap(nullptr, buffer.length, PROT_READ | PROT_WRITE,
+        MAP_SHARED, fd, buffer.m.offset);
+      if (buffers[index].data == MAP_FAILED) {
+        const int error = errno;
+        buffers[index].data = nullptr;
+        throw_errno(error, "Cannot map V4L2 capture buffer: " + device);
+      }
+    }
+    for (std::uint32_t index = 0; index < request.count; ++index) queue(index);
+    int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    if (xioctl(fd, VIDIOC_STREAMON, &type) < 0) {
+      const int error = errno;
+      throw_errno(error, "Cannot start V4L2 capture stream: " + device);
+    }
+    streaming = true;
+  }
+
+  void queue(std::uint32_t index)
+  {
+    v4l2_buffer buffer{};
+    buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    buffer.memory = V4L2_MEMORY_MMAP;
+    buffer.index = index;
+    if (xioctl(fd, VIDIOC_QBUF, &buffer) < 0) {
+      const int error = errno;
+      throw_errno(error, "Cannot queue V4L2 capture buffer");
+    }
+  }
+
+  void close()
+  {
+    if (fd < 0) return;
+    if (streaming) {
+      int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+      xioctl(fd, VIDIOC_STREAMOFF, &type);
+      streaming = false;
+    }
+    for (auto &buffer : buffers) {
+      if (buffer.data != nullptr) ::munmap(buffer.data, buffer.length);
+      buffer = Buffer{};
+    }
+    buffers.clear();
+    ::close(fd);
+    fd = -1;
+  }
+
+  // 等待至多 100 ms 取一帧；没有帧（轮询超时或 EAGAIN）返回 false，让调用方检查停止标志。
+  bool read(cv::Mat &image, std::chrono::steady_clock::time_point &received_at)
+  {
+    pollfd descriptor{};
+    descriptor.fd = fd;
+    descriptor.events = POLLIN;
+    const int ready = ::poll(&descriptor, 1, 100);
+    if (ready < 0) {
+      const int error = errno;
+      if (error == EINTR) return false;
+      throw_errno(error, "Cannot poll V4L2 camera");
+    }
+    if (ready == 0) return false;
+    if ((descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+      throw std::runtime_error("V4L2 camera poll reported an error");
+    }
+    if ((descriptor.revents & POLLIN) == 0) return false;
+
+    v4l2_buffer buffer{};
+    buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    buffer.memory = V4L2_MEMORY_MMAP;
+    if (xioctl(fd, VIDIOC_DQBUF, &buffer) < 0) {
+      const int error = errno;
+      if (error == EAGAIN) return false;
+      throw_errno(error, "Cannot dequeue V4L2 capture buffer");
+    }
+    if (buffer.index >= buffers.size()) {
+      throw std::runtime_error("V4L2 camera returned an invalid buffer index");
+    }
+    const Buffer &captured = buffers[buffer.index];
+    // QBUF 可能改写 v4l2_buffer，先复制出时间戳和索引。
+    const auto kernel_time = buffer.timestamp;
+    const bool monotonic =
+      (buffer.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
+    const std::uint32_t index = buffer.index;
+
+    cv::Mat decoded;
+    if (pixel_format == V4L2_PIX_FMT_MJPEG) {
+      if (buffer.bytesused == 0 || buffer.bytesused > captured.length) {
+        queue(index);
+        throw std::runtime_error("V4L2 camera returned an invalid MJPEG buffer size");
+      }
+      const cv::Mat encoded(1, static_cast<int>(buffer.bytesused), CV_8UC1, captured.data);
+      decoded = cv::imdecode(encoded, cv::IMREAD_COLOR);
+    } else {
+      const std::size_t minimum = (static_cast<std::size_t>(height) - 1) * bytes_per_line +
+        static_cast<std::size_t>(width) * 2;
+      if (buffer.bytesused < minimum || buffer.bytesused > captured.length) {
+        queue(index);
+        throw std::runtime_error("V4L2 camera returned an invalid YUYV buffer size");
+      }
+      const cv::Mat packed(height, width, CV_8UC2, captured.data, bytes_per_line);
+      cv::cvtColor(packed, decoded, cv::COLOR_YUV2BGR_YUYV);
+    }
+    queue(index);
+    if (decoded.empty()) {
+      throw std::runtime_error("Cannot decode V4L2 camera frame");
+    }
+    if (monotonic) {
+      // V4L2 的 MONOTONIC 即 CLOCK_MONOTONIC，与 Linux 上 steady_clock 的计时原点一致。
+      const auto since_epoch = std::chrono::seconds(kernel_time.tv_sec) +
+        std::chrono::microseconds(kernel_time.tv_usec);
+      received_at = std::chrono::steady_clock::time_point(
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(since_epoch));
+    } else {
+      received_at = std::chrono::steady_clock::now();
+    }
+    image = std::move(decoded);
+    return true;
+  }
+};
+
+#else
+
+// 非 Linux 实现：保留原有 OpenCV VideoCapture 行为，时间戳只能是读取后的主机时间。
+struct Camera::Impl {
+  cv::VideoCapture camera;
+
+  Impl(const std::string &device, int width, int height)
+  {
+    camera.open(device, cv::CAP_V4L2);
+    if (!camera.isOpened()) {
+      throw std::runtime_error("Cannot open USB camera: " + device);
+    }
+    camera.set(cv::CAP_PROP_FRAME_WIDTH, width);
+    camera.set(cv::CAP_PROP_FRAME_HEIGHT, height);
+  }
+
+  bool read(cv::Mat &image, std::chrono::steady_clock::time_point &received_at)
+  {
+    if (!camera.read(image) || image.empty()) {
+      throw std::runtime_error("Camera frame read failed");
+    }
+    // 第三方平台没有可用的采集缓冲时间戳，记录主机读帧结束时刻。
+    received_at = std::chrono::steady_clock::now();
+    return true;
+  }
+};
+
+#endif
+
 Camera::Camera(const std::string &device, int width, int height, int rotation_deg)
-    : camera_(device, cv::CAP_V4L2), size_(width, height), rotation_deg_(rotation_deg)
+    : size_(width, height), rotation_deg_(rotation_deg)
 {
   if (rotation_deg_ != 0 && rotation_deg_ != 180) {
     throw std::invalid_argument("Camera rotation_deg must be 0 or 180");
   }
-  if (!camera_.isOpened()) {
-    throw std::runtime_error("Cannot open USB camera: " + device);
-  }
-  camera_.set(cv::CAP_PROP_FRAME_WIDTH, width);
-  camera_.set(cv::CAP_PROP_FRAME_HEIGHT, height);
+  impl_ = std::make_unique<Impl>(device, width, height);
   worker_ = std::thread(&Camera::capture, this);
 }
 
@@ -29,6 +319,7 @@ Camera::~Camera()
   }
   ready_.notify_all();
   worker_.join();
+  impl_.reset();
 }
 
 void Camera::capture()
@@ -41,11 +332,11 @@ void Camera::capture()
       }
 
       cv::Mat image;
-      if (!camera_.read(image) || image.empty()) {
+      std::chrono::steady_clock::time_point received_at;
+      if (!impl_->read(image, received_at)) continue;
+      if (image.empty()) {
         throw std::runtime_error("Camera frame read failed");
       }
-      // 记录主机读帧结束时刻，实际曝光时刻还受相机和驱动延迟影响。
-      const auto received_at = std::chrono::steady_clock::now();
       if (image.size() != size_) {
         throw std::runtime_error("Capture size differs from calibration size");
       }
@@ -76,6 +367,20 @@ Camera::Frame Camera::read_frame()
   auto frame = std::move(*pending_);
   pending_.reset();
   // 释放队列锁后只旋转实际消费帧，时间戳保留原采集时刻。
+  lock.unlock();
+  if (rotation_deg_ == 180) cv::rotate(frame.image, frame.image, cv::ROTATE_180);
+  return frame;
+}
+
+std::optional<Camera::Frame> Camera::try_read_frame()
+{
+  std::unique_lock<std::mutex> lock(mutex_);
+  // 不等待新帧，但已记录的采集异常仍要传回调用方。
+  if (error_) std::rethrow_exception(error_);
+  if (stopping_) throw std::runtime_error("Camera stopped");
+  if (!pending_) return std::nullopt;
+  auto frame = std::move(*pending_);
+  pending_.reset();
   lock.unlock();
   if (rotation_deg_ == 180) cv::rotate(frame.image, frame.image, cv::ROTATE_180);
   return frame;

@@ -1,38 +1,173 @@
-// 中文导读（main）：实机命令入口，组织联调模式和模块调用。
-// 程序入口：按命令行选择配置检查、串口诊断或墙码定位；当前各模式的执行范围见对应分支。
-#ifdef RM_DRONE_LINUX_UART
-#include "io/serial/serial.hpp"
-#endif
-
-#include "io/camera/camera.hpp"
-#include "tasks/localization/marker.hpp"
+// 主程序组织任务状态机和传感器处理，诊断命令由独立实现处理。
+#include "diagnostics.hpp"
 #include "tasks/mission/mission.hpp"
-#include "tools/camera_calibration.hpp"
 #include "tools/config.hpp"
 
 #include <cmath>
 #include <iostream>
-#include <iomanip>
 #include <stdexcept>
 #include <string>
-#include <vector>
-#include <opencv2/aruco.hpp>
-#include <opencv2/calib3d.hpp>
-#include <opencv2/imgcodecs.hpp>
 
 #ifdef RM_DRONE_GROUND_MISSION
+#include "io/camera/camera.hpp"
+#include "io/serial/serial.hpp"
+#include "tasks/localization/marker.hpp"
 #include "tasks/vio/vio.hpp"
+#include "tools/camera_calibration.hpp"
 #include "tools/telemetry.hpp"
 #include "tasks/vision/detector.hpp"
 #include "tasks/vision/solver.hpp"
+#include "tasks/strike/strike.hpp"
+#include "tasks/strike/target_tracker.hpp"
+#include "tools/clock_aligner.hpp"
+#include "tools/math_utils.hpp"
 #include "core/VioManager.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <opencv2/aruco.hpp>
+#include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
+#include <vector>
+#endif
 
+namespace mission {
+
+static Config load_config(const YAML::Node & task)
+{
+  if (!task.IsMap()) {
+    throw std::invalid_argument("Missing hangar_task configuration");
+  }
+  const auto positive = [&task](const char * key) {
+    const auto field = task[key];
+    if (!field.IsDefined() || field.IsNull()) {
+      throw std::invalid_argument(std::string("Set hangar_task.") + key);
+    }
+    const auto value = field.as<double>();
+    if (!std::isfinite(value) || value <= 0.0) {
+      throw std::invalid_argument(std::string("hangar_task.") + key + " must be positive");
+    }
+    return value;
+  };
+
+  const auto rise = positive("takeoff_height_m");
+  const auto retreat = positive("backout_distance_m");
+  const auto distance = positive("outbound_distance_m");
+  const auto hold = positive("outbound_hold_s");
+  const auto marker_radius = positive("marker_enable_radius_m");
+  const auto position_tolerance = positive("position_tolerance_m");
+  const auto yaw_tolerance = positive("yaw_tolerance_deg");
+  const auto timeout = positive("diagnostic_timeout_s");
+  if (yaw_tolerance > 180.0) {
+    throw std::invalid_argument("hangar_task.yaw_tolerance_deg must be at most 180");
+  }
+
+  const auto direction = rm_drone::getVec(task, "outbound_direction_xy", {});
+  if (direction.size() != 2) {
+    throw std::invalid_argument("Set hangar_task.outbound_direction_xy to [x, y]");
+  }
+  // 将方向归一化后乘以航程，得到机库坐标系下的水平位移。
+  const auto norm = std::hypot(direction[0], direction[1]);
+  if (!std::isfinite(norm) || norm <= 0.0) {
+    throw std::invalid_argument("hangar_task.outbound_direction_xy must be finite and nonzero");
+  }
+
+  return {rise, retreat, {(direction[0] / norm) * distance, (direction[1] / norm) * distance},
+    hold, marker_radius, position_tolerance, yaw_tolerance, timeout};
+}
+
+Mission::Mission(const std::string & config_path)
+: config_(load_config(tools::load(config_path)["hangar_task"]))
+{
+}
+
+void Mission::fail(const std::string & reason)
+{
+  if (state_.status != Status::Running) return;
+  state_.status = Status::Failed;
+  state_.error = reason;
+}
+
+void Mission::check_timeout()
+{
+  const auto elapsed = std::chrono::duration<double>(
+    std::chrono::steady_clock::now() - started_).count();
+  if (elapsed >= config_.diagnostic_timeout_s) {
+    fail("Ground diagnostic timeout");
+  }
+}
+
+Mission::Action Mission::update(const Feedback & feedback)
+{
+  if (state_.status != Status::Running) {
+    return Action::None;
+  }
+
+  switch (state_.phase) {
+    case Phase::Takeoff:
+      // 记住已达到起飞高度。后续进入后退和墙码观测。
+      takeoff_height_reached_ |= feedback.at_takeoff_height;
+      if (!takeoff_height_reached_) {
+        return Action::Ascend;
+      }
+      if (!feedback.at_observation_point) {
+        return Action::BackOut;
+      }
+      // 到观察点后，先用墙码将 VIO 局部坐标对齐到机库坐标。
+      if (!feedback.hangar_frame_aligned) {
+        return Action::ObserveMarker;
+      }
+      state_.phase = Phase::Cruise;
+      return Action::FlyToTask;
+
+    case Phase::Cruise:
+      if (!feedback.at_task_point_and_stopped) {
+        return Action::FlyToTask;
+      }
+      // 到任务点且停稳后开始观察。
+      state_.phase = Phase::Search;
+      return Action::ObserveArmor;
+
+    case Phase::Search:
+      if (!feedback.search_complete) {
+        return Action::ObserveArmor;
+      }
+      state_.phase = Phase::Return;
+      return Action::FlyToObservation;
+
+    case Phase::Return:
+      if (!feedback.at_observation_point) {
+        return Action::FlyToObservation;
+      }
+      // 返航先回观察点，接下来用墙码对准机库。
+      state_.phase = Phase::Landing;
+      return Action::AlignToHangar;
+
+    case Phase::Landing:
+      // 已请求下降且调用方确认着地，才结束任务。
+      if (descent_started_ && feedback.touchdown_confirmed) {
+        state_.status = Status::Complete;
+        return Action::None;
+      }
+      // 每轮检查对齐反馈。条件不满足时返回对齐动作。
+      if (!feedback.aligned_for_landing) {
+        return Action::AlignToHangar;
+      }
+      descent_started_ = true;
+      return Action::Descend;
+  }
+
+  return Action::None;
+}
+
+}  // namespace mission
+
+#ifdef RM_DRONE_GROUND_MISSION
 static int run_ground_mission(const char *path)
 {
   try {
@@ -87,7 +222,10 @@ static int run_ground_mission(const char *path)
     vision::Solver solver(path);
     io::Camera camera(tools::read<std::string>(camera_config, "device"), width, height,
       rm_drone::get(camera_config, "rotation_deg", 0));
-    io::Serial serial(tools::read<std::string>(serial_config, "device"), tools::read<int>(serial_config, "baud"));
+    const auto serial_version = io::protocol_version_from_int(
+      rm_drone::get(serial_config, "protocol_version", 2));
+    io::Serial serial(tools::read<std::string>(serial_config, "device"),
+      tools::read<int>(serial_config, "baud"), io::Serial::ReceiveMode::imu, serial_version);
 
     // 地面诊断假设 VIO 的 IMU 轴与 FLU 机体轴一致。
     using Action = mission::Mission::Action;
@@ -279,11 +417,203 @@ static int run_ground_mission(const char *path)
     return 1;
   }
 }
+
+static int run_strike(const char *path)
+{
+  try {
+    const auto config = tools::load(path);
+    const auto camera_config = config["camera"];
+    const auto serial_config = config["serial"];
+    const int width = tools::read<int>(camera_config, "image_width");
+    const int height = tools::read<int>(camera_config, "image_height");
+    const auto options = vio::load_options(config, width, height);
+    ov_msckf::VioManager manager(options);
+
+    rm_drone::CameraCalibration calibration;
+    std::string error;
+    if (!rm_drone::loadCameraCalibration(path, calibration, &error)) {
+      throw std::invalid_argument(error);
+    }
+    vision::Detector detector(path);
+    vision::Solver solver(path);
+    strike::TargetConfig target_config;
+    strike::StrikeConfig strike_config;
+    if (!strike::loadTargetConfig(config, target_config) ||
+      !strike::loadStrikeConfig(config, strike_config)) {
+      throw std::invalid_argument("Invalid strike target/guidance configuration");
+    }
+    strike::TargetTracker tracker(target_config, calibration);
+    strike::StrikeController controller(strike_config);
+
+    const auto serial_version = io::protocol_version_from_int(
+      rm_drone::get(serial_config, "protocol_version", 2));
+    io::Serial serial(tools::read<std::string>(serial_config, "device"),
+      tools::read<int>(serial_config, "baud"), io::Serial::ReceiveMode::imu, serial_version);
+    io::Camera camera(tools::read<std::string>(camera_config, "device"), width, height,
+      rm_drone::get(camera_config, "rotation_deg", 0));
+
+    tools::ClockAligner clock;
+    std::deque<std::pair<std::int64_t, io::RxPacket>> pending_imu;
+    std::int64_t last_imu_ns = -1;
+    std::uint8_t status = 0;
+    bool have_attitude = false;
+    Eigen::Quaterniond world_from_body = Eigen::Quaterniond::Identity();
+    Eigen::Vector3d specific_force = Eigen::Vector3d::Zero();
+    bool started = false;
+    double done_since = -1.0;
+    strike::State last_state = strike::State::Track;
+    auto last_report = std::chrono::steady_clock::now();
+
+    const auto feed_item = [&](std::int64_t timestamp_ns, const io::RxPacket & packet) {
+      if (timestamp_ns <= last_imu_ns) return;
+      io::ImuData sample{};
+      sample.timestamp_ns = timestamp_ns;
+      std::copy(packet.angular_velocity_rad_s.begin(), packet.angular_velocity_rad_s.end(),
+        sample.angular_velocity_rad_s.begin());
+      std::copy(packet.specific_force_m_s2.begin(), packet.specific_force_m_s2.end(),
+        sample.specific_force_m_s2.begin());
+      vio::feed_imu(manager, sample);
+      last_imu_ns = timestamp_ns;
+      status = packet.status_flags;
+      specific_force = Eigen::Vector3d(packet.specific_force_m_s2[0],
+        packet.specific_force_m_s2[1], packet.specific_force_m_s2[2]);
+      if ((status & io::kAttitudeValid) != 0) {
+        Eigen::Quaterniond q(packet.world_from_body_wxyz[0], packet.world_from_body_wxyz[1],
+          packet.world_from_body_wxyz[2], packet.world_from_body_wxyz[3]);
+        if (q.coeffs().allFinite() && q.norm() > 1e-6) {
+          world_from_body = q.normalized();
+          have_attitude = true;
+        }
+      }
+    };
+
+    const auto drain_imu = [&](std::int64_t cutoff_ns) {
+      for (;;) {
+        while (!pending_imu.empty() && pending_imu.front().first <= cutoff_ns) {
+          const auto item = pending_imu.front();
+          pending_imu.pop_front();
+          feed_item(item.first, item.second);
+        }
+        if (!pending_imu.empty() && pending_imu.front().first > cutoff_ns) return;
+        if (last_imu_ns >= cutoff_ns) return;
+        const auto batch = serial.read_imu_for(std::chrono::milliseconds(2000));
+        if (batch.packets.empty()) continue;
+        if (serial_version == io::ProtocolVersion::v2) {
+          clock.observe(batch.received_at_ns, batch.packets.back().sample_timestamp_ns);
+          for (const auto &packet : batch.packets) {
+            std::int64_t timestamp_ns = clock.toHost(packet.sample_timestamp_ns);
+            if (timestamp_ns <= 0) timestamp_ns = batch.received_at_ns;
+            if (timestamp_ns <= last_imu_ns) continue;
+            if (!pending_imu.empty() && timestamp_ns <= pending_imu.back().first) continue;
+            pending_imu.emplace_back(timestamp_ns, packet);
+          }
+        } else if (batch.received_at_ns > last_imu_ns) {
+          pending_imu.emplace_back(batch.received_at_ns, batch.packets.back());
+        }
+      }
+    };
+
+    while (true) {
+      auto frame = camera.read_frame();
+      const auto frame_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        frame.received_at.time_since_epoch()).count();
+      const double now_s = frame_ns * 1e-9;
+      drain_imu(frame_ns + static_cast<std::int64_t>(
+        std::llround(options.calib_camimu_dt * 1e9)));
+
+      cv::Mat gray = frame.image;
+      if (gray.type() != CV_8UC1) cv::cvtColor(frame.image, gray, cv::COLOR_BGR2GRAY);
+      vio::feed_frame(manager, frame_ns, gray);
+      const auto estimate = vio::get_estimate(manager);
+      bool vio_ok = false;
+      Eigen::Isometry3d local_from_body = Eigen::Isometry3d::Identity();
+      if (estimate && estimate->position_in_local_m.allFinite() &&
+        estimate->velocity_in_local_m_s.allFinite() &&
+        estimate->local_to_imu_rotation.allFinite()) {
+        const double age = now_s - estimate->camera_time_s;
+        vio_ok = age >= -0.05 && age <= 0.25;
+        local_from_body.linear() = estimate->local_to_imu_rotation.transpose();
+        local_from_body.translation() = estimate->position_in_local_m;
+      }
+
+      if (vio_ok) {
+        cv::Mat color = frame.image;
+        if (color.channels() == 1) cv::cvtColor(frame.image, color, cv::COLOR_GRAY2BGR);
+        const auto armors = detector.detect(color);
+        const auto detections = solver.solve(armors, estimate->camera_time_s);
+        tracker.update(detections, local_from_body, now_s);
+      } else {
+        tracker.reset();
+      }
+
+      if ((status & io::kFlightFault) != 0) {
+        io::TxPacket stop{};
+        stop.yaw_rad = static_cast<float>(rm_drone::yawOf(world_from_body));
+        stop.request_flags = io::kVelocityValid | io::kYawValid;
+        serial.send(stop);
+        throw std::runtime_error("Flight controller reported a fault");
+      }
+      if (!started) {
+        if ((status & io::kAirborne) != 0 && have_attitude) {
+          controller.start(now_s);
+          started = true;
+        } else {
+          const auto wall = std::chrono::steady_clock::now();
+          if (wall - last_report >= std::chrono::seconds(2)) {
+            std::cerr << "Strike: waiting for airborne FC status and valid attitude" << std::endl;
+            last_report = wall;
+          }
+          continue;
+        }
+      }
+
+      strike::StrikeInput input;
+      input.local_from_body = local_from_body;
+      input.velocity_local = estimate ? estimate->velocity_in_local_m_s : Eigen::Vector3d::Zero();
+      input.target = tracker.state();
+      input.vio_ok = vio_ok;
+      input.fc_attitude_valid = have_attitude && (status & io::kAttitudeValid) != 0;
+      input.world_from_body = world_from_body;
+      input.specific_force = specific_force;
+      input.now_s = now_s;
+      const auto output = controller.update(input);
+      serial.send(output.command);
+
+      if (output.state != last_state) {
+        std::cout << "Strike " << controller.stateName() << ": " << output.reason
+                  << " target=" << input.target.valid
+                  << " d=" << input.target.distance_m << " m" << std::endl;
+        last_state = output.state;
+      }
+      if (output.state == strike::State::Done) {
+        if (done_since < 0.0) done_since = now_s;
+        if (now_s - done_since > 2.0) {
+          std::cout << "Strike complete (egress finished)" << std::endl;
+          return 0;
+        }
+      } else {
+        done_since = -1.0;
+      }
+    }
+  } catch (const std::exception &error) {
+    std::cerr << "Strike: " << error.what() << '\n';
+    return 1;
+  }
+}
 #endif
 
 int main(int argc, char **argv)
 {
   const std::string mode = argc > 1 ? argv[1] : "";
+  if (mode == "--strike") {
+#ifdef RM_DRONE_GROUND_MISSION
+    if (argc == 3) return run_strike(argv[2]);
+    std::cerr << "Usage: drone --strike MAIN_YAML\n";
+#else
+    std::cerr << "Strike mode requires a Linux build with RM_ENABLE_VIO=ON\n";
+#endif
+    return 1;
+  }
   if (mode == "--ground-mission") {
 #ifdef RM_DRONE_GROUND_MISSION
     if (argc == 3) return run_ground_mission(argv[2]);
@@ -293,268 +623,5 @@ int main(int argc, char **argv)
 #endif
     return 1;
   }
-  if (mode == "--dry-run-mission") {
-    if (argc != 3) {
-      std::cerr << "Usage: drone --dry-run-mission MAIN_YAML\n";
-      return 1;
-    }
-
-    try {
-      mission::Mission machine(argv[2]);
-      const auto &task = machine.config();
-      mission::Feedback feedback;
-      using Action = mission::Mission::Action;
-
-      // Simulate a successful response to each action on the next state update.
-      // Keep this branch independent of the camera, VIO and flight-controller I/O.
-      for (int step = 0; step < 16; ++step) {
-        const auto action = machine.update(feedback);
-        feedback = {};
-        switch (action) {
-          case Action::Ascend:
-            std::cout << "Takeoff: ascend " << task.takeoff_height_m << " m\n";
-            feedback.at_takeoff_height = true;
-            break;
-          case Action::BackOut:
-            std::cout << "Takeoff: back out " << task.backout_distance_m << " m\n";
-            feedback.at_observation_point = true;
-            break;
-          case Action::ObserveMarker:
-            std::cout << "Takeoff: observe wall marker and align the VIO frame\n";
-            feedback.at_observation_point = true;
-            feedback.hangar_frame_aligned = true;
-            break;
-          case Action::FlyToTask:
-            std::cout << "Cruise: move from observation point by ["
-                      << task.outbound_displacement_xy_m[0] << ", "
-                      << task.outbound_displacement_xy_m[1] << "] m in hangar XY\n";
-            feedback.at_task_point_and_stopped = true;
-            break;
-          case Action::ObserveArmor:
-            std::cout << "Search: observe armor for " << task.outbound_hold_s
-                      << " s (simulated elapsed time)\n";
-            feedback.search_complete = true;
-            break;
-          case Action::FlyToObservation:
-            std::cout << "Return: fly back to the observation point\n";
-            feedback.at_observation_point = true;
-            break;
-          case Action::AlignToHangar:
-            std::cout << "Landing: align with hangar using the wall marker\n";
-            feedback.aligned_for_landing = true;
-            break;
-          case Action::Descend:
-            std::cout << "Landing: descend to the takeoff point\n";
-            feedback.touchdown_confirmed = true;
-            break;
-          case Action::None:
-            if (machine.state().status != mission::Status::Complete) {
-              throw std::runtime_error("Mission stopped before completion");
-            }
-            std::cout << "Mission dry run complete (simulated touchdown)\n";
-            return 0;
-        }
-      }
-      throw std::runtime_error("Mission dry run exceeded the transition limit");
-    } catch (const std::exception &error) {
-      std::cerr << error.what() << '\n';
-      return 1;
-    }
-  }
-
-  // 这个入口只读取并校验 hangar_task 配置，输出结果后退出。
-  if (mode == "--check-hangar-task") {
-    if (argc != 3) {
-      std::cerr << "Usage: drone --check-hangar-task MAIN_YAML\n";
-      return 1;
-    }
-    try {
-      mission::Mission machine(argv[2]);
-      const auto &task = machine.config();
-      std::cout << "Hangar task parameters valid (no flight commands sent)\n"
-                << "Takeoff relative height: " << task.takeoff_height_m << " m\n"
-                << "Backout distance: " << task.backout_distance_m << " m\n"
-                << "Outbound displacement from the observation point in hangar XY: ["
-                << task.outbound_displacement_xy_m[0] << ", "
-                << task.outbound_displacement_xy_m[1] << "] m\n"
-                << "Hold at outbound waypoint: " << task.outbound_hold_s << " s\n";
-      return 0;
-    } catch (const std::exception & error) {
-      std::cerr << error.what() << '\n';
-      return 1;
-    }
-  }
-
-#ifdef RM_DRONE_LINUX_UART
-  if (mode == "--serial" || mode == "--imu") {
-    if (argc != 3 && argc != 4) {
-      std::cerr << "Usage: drone (--serial | --imu) MAIN_YAML | DEVICE BAUD\n";
-      return 1;
-    }
-    try {
-      const auto config = argc == 3
-        ? rm_drone::configSection(tools::load(argv[2]), "serial") : YAML::Node{};
-      const auto device = argc == 3 ? tools::read<std::string>(config, "device") : std::string(argv[2]);
-      const int baud = argc == 3 ? tools::read<int>(config, "baud") : std::stoi(argv[3]);
-      io::Serial uart(device, baud, mode == "--imu"
-        ? io::Serial::ReceiveMode::imu : io::Serial::ReceiveMode::raw);
-      if (mode == "--imu") {
-        std::cout << "receive_time_ns,gx_rad_s,gy_rad_s,gz_rad_s,ax_m_s2,ay_m_s2,az_m_s2,"
-                     "qw,qx,qy,qz,status_flags\n";
-      }
-      while (true) {
-        if (mode == "--imu") {
-          const auto batch = uart.read_imu();
-          for (const auto &packet : batch.packets) {
-            std::cout << batch.received_at_ns;
-            for (float value : packet.angular_velocity_rad_s) std::cout << ',' << value;
-            for (float value : packet.specific_force_m_s2) std::cout << ',' << value;
-            for (float value : packet.world_from_body_wxyz) std::cout << ',' << value;
-            std::cout << ',' << static_cast<unsigned>(packet.status_flags) << '\n';
-          }
-          continue;
-        }
-        const auto chunk = uart.read();
-        for (std::size_t i = 0; i < chunk.size; ++i)
-          std::cout << std::hex << std::setfill('0') << std::setw(2)
-                    << static_cast<unsigned>(chunk.bytes[i]) << ' ';
-        std::cout << std::dec << '\n';
-      }
-    } catch (const std::exception &error) {
-      std::cerr << error.what() << '\n';
-      return 1;
-    }
-  }
-#endif
-  const bool locate_hangar = mode == "--locate-hangar";
-  if (argc != (locate_hangar ? 3 : 6)) {
-    std::cerr << "Usage: drone --locate-hangar MAIN_YAML\n"
-              << "       drone IMAGE_OR_DEV_VIDEO MAIN_YAML DICTIONARY_ID MARKER_ID SIDE_M\n";
-    return 1;
-  }
-
-  try {
-    const auto config = tools::load(argv[2]);
-    const auto calibration = rm_drone::configSection(config, "camera");
-    const auto marker = config["vision"];
-    const int dictionary = locate_hangar ? tools::read<int>(marker, "landing_dictionary_id") : std::stoi(argv[3]);
-    const int marker_id = locate_hangar ? tools::read<int>(marker, "landing_marker_id") : std::stoi(argv[4]);
-    const float side_m = locate_hangar ? tools::read<float>(marker, "landing_marker_side_m") : std::stof(argv[5]);
-    const double max_reprojection_error =
-      locate_hangar ? tools::read<double>(marker, "landing_max_reprojection_error") : 0.0;
-    if (locate_hangar && (!std::isfinite(max_reprojection_error) || max_reprojection_error <= 0.0)) {
-      throw std::invalid_argument("landing_max_reprojection_error must be positive");
-    }
-    if (dictionary < cv::aruco::DICT_4X4_50 ||
-        dictionary > cv::aruco::DICT_APRILTAG_36h11 ||
-        marker_id < 0 || !std::isfinite(side_m) || side_m <= 0) {
-      throw std::invalid_argument("Invalid marker parameters");
-    }
-
-    if (tools::read<std::string>(calibration, "camera_model") != "pinhole" ||
-        tools::read<std::string>(calibration, "distortion_model") != "radtan") {
-      throw std::invalid_argument("Expected camera model pinhole/radtan");
-    }
-    auto intrinsics = rm_drone::readCalibrationMatrix(calibration["camera_matrix"], 3);
-    auto distortion = rm_drone::readCalibrationMatrix(calibration["distortion_coefficients"]);
-    if (intrinsics.rows != 3 || intrinsics.cols != 3 ||
-        intrinsics.channels() != 1 || !cv::checkRange(intrinsics) ||
-        !cv::checkRange(distortion) || distortion.total() != 4) {
-      throw std::invalid_argument("Invalid camera calibration");
-    }
-    intrinsics.convertTo(intrinsics, CV_64F);
-    if (intrinsics.at<double>(0, 0) <= 0 || intrinsics.at<double>(1, 1) <= 0) {
-      throw std::invalid_argument("Camera calibration requires positive fx and fy");
-    }
-
-    const auto extrinsic = rm_drone::readCalibrationMatrix(calibration["T_body_from_camera"], 4);
-    if (locate_hangar && extrinsic.empty()) {
-      throw std::invalid_argument("Hangar localization requires calibrated camera.T_body_from_camera");
-    }
-    cv::Matx33d body_from_camera_rotation;
-    cv::Vec3d camera_origin_in_body;
-    if (!extrinsic.empty()) {
-      if (extrinsic.rows != 4 || extrinsic.cols != 4 || !cv::checkRange(extrinsic) ||
-          extrinsic.at<double>(3, 0) != 0 || extrinsic.at<double>(3, 1) != 0 ||
-          extrinsic.at<double>(3, 2) != 0 || extrinsic.at<double>(3, 3) != 1) {
-        throw std::invalid_argument("T_body_from_camera must be a row-major rigid 4x4 transform");
-      }
-      for (int row = 0; row < 3; ++row) {
-        for (int col = 0; col < 3; ++col) {
-          body_from_camera_rotation(row, col) = extrinsic.at<double>(row, col);
-        }
-        camera_origin_in_body[row] = extrinsic.at<double>(row, 3);
-      }
-      const auto orthogonality = body_from_camera_rotation.t() * body_from_camera_rotation;
-      if (cv::norm(cv::Mat(orthogonality - cv::Matx33d::eye())) > 1e-3 ||
-          std::abs(cv::determinant(cv::Mat(body_from_camera_rotation)) - 1.0) > 1e-3) {
-        throw std::invalid_argument("T_body_from_camera has an invalid rotation");
-      }
-    }
-
-    const auto process = [&](const cv::Mat &image) {
-      if (locate_hangar) {
-        const auto observation = landing::detect_marker(
-          image, intrinsics, distortion, dictionary, marker_id, side_m);
-        if (!observation || !std::isfinite(observation->reprojection_error) ||
-            observation->reprojection_error > max_reprojection_error ||
-            !cv::checkRange(cv::Mat(observation->r_vec)) ||
-            !cv::checkRange(cv::Mat(observation->t_vec))) {
-          return false;
-        }
-        cv::Matx33d camera_from_marker_rotation;
-        cv::Rodrigues(observation->r_vec, camera_from_marker_rotation);
-        const cv::Matx33d marker_from_body_rotation =
-          (body_from_camera_rotation * camera_from_marker_rotation).t();
-        const cv::Vec3d marker_in_body =
-          body_from_camera_rotation * observation->t_vec + camera_origin_in_body;
-        const cv::Vec3d body_in_marker = -(marker_from_body_rotation * marker_in_body);
-        cv::Vec3d marker_from_body_rotation_vector;
-        cv::Rodrigues(marker_from_body_rotation, marker_from_body_rotation_vector);
-        std::cout << "marker_from_body rotation_vector_rad " << marker_from_body_rotation_vector
-                  << " translation_m " << body_in_marker
-                  << " reprojection_px " << observation->reprojection_error << std::endl;
-        return true;
-      }
-      const auto pose = landing::estimate_marker_pose(
-        image, intrinsics, distortion, dictionary, marker_id, side_m);
-      if (!pose) {
-        std::cout << "No valid marker pose\n";
-        return false;
-      }
-      std::cout << "camera_from_marker rotation_vector_rad " << pose->r_vec
-                << " translation_m " << pose->t_vec;
-      if (!extrinsic.empty()) {
-        const auto marker_in_body =
-          body_from_camera_rotation * pose->t_vec + camera_origin_in_body;
-        std::cout << " marker_in_body_frd_m " << marker_in_body;
-      }
-      std::cout << '\n';
-      return true;
-    };
-
-    const std::string input = locate_hangar ? tools::read<std::string>(calibration, "device") : argv[1];
-    if (!locate_hangar && input.rfind("/dev/", 0) != 0) {
-      const auto image = cv::imread(input, cv::IMREAD_GRAYSCALE);
-      if (image.empty()) {
-        throw std::runtime_error("Cannot read image: " + input);
-      }
-      return process(image) ? 0 : 2;
-    }
-
-    const int width = rm_drone::get(calibration, "image_width", 0);
-    const int height = rm_drone::get(calibration, "image_height", 0);
-    if (width <= 0 || height <= 0) {
-      throw std::invalid_argument("USB mode requires image_width and image_height in calibration");
-    }
-
-    io::Camera camera(input, width, height,
-      rm_drone::get(calibration, "rotation_deg", 0));
-    while (true) {
-      if (process(camera.read()) && locate_hangar) return 0;
-    }
-  } catch (const std::exception &error) {
-    std::cerr << error.what() << '\n';
-    return 1;
-  }
+  return run_diagnostics(argc, argv, mode);
 }

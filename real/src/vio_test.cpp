@@ -2,6 +2,7 @@
 // VIO 联调入口：相机和串口 IMU 输入 OpenVINS，将估计结果及处理统计写到终端。
 #include "tools/config.hpp"
 #include "tools/telemetry.hpp"
+#include "tools/clock_aligner.hpp"
 #include "io/camera/camera.hpp"
 #include "io/serial/serial.hpp"
 #include "tasks/vio/vio.hpp"
@@ -80,8 +81,8 @@ fs::path default_output_path(const fs::path &config_path)
 // 加载 OpenVINS，并按图像时间戳和标定的时间偏移读取 IMU 数据。
 class VioEstimator {
  public:
-  VioEstimator(const YAML::Node &config, int width, int height)
-      : VioEstimator(vio::load_options(config, width, height)) {}
+  VioEstimator(const YAML::Node &config, int width, int height, io::ProtocolVersion version)
+      : VioEstimator(vio::load_options(config, width, height), version) {}
 
   std::optional<vio::Estimate> update(const io::Camera::Frame &frame, io::Serial &serial)
   {
@@ -91,26 +92,32 @@ class VioEstimator {
     while (last_imu_ns < 0 || last_imu_ns * 1e-9 <= imu_cutoff_s) {
       // 等待 IMU 覆盖当前图像时间。断流超过两秒后通过异常报告。
       const auto batch = serial.read_imu_for(std::chrono::milliseconds(2000));
-      if (batch.received_at_ns <= last_imu_ns) {
-        skipped_packets += batch.packets.size();
-        continue;
+      if (batch.packets.empty()) continue;
+      if (protocol_version_ == io::ProtocolVersion::v2) {
+        // v2 每个包带有独立采样时刻，按序号顺序喂入所有新样本。
+        // 飞控时间戳可能是 MCU 启动时钟，先用主机收包时刻估计偏移。
+        clock_.observe(batch.received_at_ns, batch.packets.back().sample_timestamp_ns);
+        bool advanced = false;
+        for (const auto &packet : batch.packets) {
+          const auto timestamp_ns = clock_.toHost(packet.sample_timestamp_ns);
+          if (timestamp_ns <= last_imu_ns || timestamp_ns <= 0) {
+            ++skipped_packets;
+            continue;
+          }
+          feed_packet(packet, timestamp_ns);
+          advanced = true;
+        }
+        if (!advanced) continue;
+      } else {
+        // v1 没有采样时间戳。同一批只使用最后一个样本并沿用主机收包时间，
+        // 避免给多个样本赋同一时间，也不猜测采样间隔。
+        if (batch.received_at_ns <= last_imu_ns) {
+          skipped_packets += batch.packets.size();
+          continue;
+        }
+        skipped_packets += batch.packets.size() - 1;
+        feed_packet(batch.packets.back(), batch.received_at_ns);
       }
-      // 串口包没有独立的采样时间戳。同一批只使用最后一个样本，
-      // 避免给多个样本赋同一时间，也不猜测采样间隔。
-      skipped_packets += batch.packets.size() - 1;
-      const auto &packet = batch.packets.back();
-      io::ImuData sample{};
-      sample.timestamp_ns = batch.received_at_ns;
-      std::copy(packet.angular_velocity_rad_s.begin(), packet.angular_velocity_rad_s.end(),
-        sample.angular_velocity_rad_s.begin());
-      std::copy(packet.specific_force_m_s2.begin(), packet.specific_force_m_s2.end(),
-        sample.specific_force_m_s2.begin());
-      vio::feed_imu(manager_, sample);
-      ++imu_samples;
-      if (last_imu_ns >= 0) {
-        max_imu_gap_s = std::max(max_imu_gap_s, (sample.timestamp_ns - last_imu_ns) * 1e-9);
-      }
-      last_imu_ns = sample.timestamp_ns;
     }
 
     const auto processing_started = std::chrono::steady_clock::now();
@@ -119,8 +126,11 @@ class VioEstimator {
     // 同一对象依次接收 IMU 和图像，内部状态在帧间持续保留。
     vio::feed_frame(manager_, frame_ns, gray);
     auto estimate = vio::get_estimate(manager_);
-    // 独立查询可能拿到上一帧结果，逐帧记录只接受当前图像对应的估计。
-    if (estimate && estimate->camera_time_s != frame_ns * 1e-9) estimate.reset();
+    // 独立查询可能拿到上一帧结果；允许短时间年龄，但不要用精确浮点相等丢帧。
+    if (estimate) {
+      const double age = frame_ns * 1e-9 - estimate->camera_time_s;
+      if (age < -0.05 || age > 0.15) estimate.reset();
+    }
     if (estimate && (!estimate->position_in_local_m.allFinite() ||
         !estimate->velocity_in_local_m_s.allFinite() ||
         !estimate->local_to_imu_rotation.allFinite())) {
@@ -135,11 +145,29 @@ class VioEstimator {
   double processing_ms = 0.0, max_imu_gap_s = 0.0;
 
  private:
-  explicit VioEstimator(ov_msckf::VioManagerOptions options)
-      : camera_imu_offset_(options.calib_camimu_dt), manager_(options) {}
+  explicit VioEstimator(ov_msckf::VioManagerOptions options, io::ProtocolVersion version)
+      : camera_imu_offset_(options.calib_camimu_dt), manager_(options), protocol_version_(version) {}
+
+  void feed_packet(const io::RxPacket &packet, std::int64_t timestamp_ns)
+  {
+    io::ImuData sample{};
+    sample.timestamp_ns = timestamp_ns;
+    std::copy(packet.angular_velocity_rad_s.begin(), packet.angular_velocity_rad_s.end(),
+      sample.angular_velocity_rad_s.begin());
+    std::copy(packet.specific_force_m_s2.begin(), packet.specific_force_m_s2.end(),
+      sample.specific_force_m_s2.begin());
+    vio::feed_imu(manager_, sample);
+    ++imu_samples;
+    if (last_imu_ns >= 0) {
+      max_imu_gap_s = std::max(max_imu_gap_s, (sample.timestamp_ns - last_imu_ns) * 1e-9);
+    }
+    last_imu_ns = sample.timestamp_ns;
+  }
 
   double camera_imu_offset_;
   ov_msckf::VioManager manager_;
+  io::ProtocolVersion protocol_version_;
+  tools::ClockAligner clock_;
   std::int64_t last_imu_ns = -1;
 };
 
@@ -242,10 +270,13 @@ int main(int argc, char **argv)
     const auto serial_config = config["serial"];
     const int width = tools::read<int>(camera_config, "image_width");
     const int height = tools::read<int>(camera_config, "image_height");
-    VioEstimator vio(config, width, height);
+    const auto serial_version = io::protocol_version_from_int(
+      rm_drone::get(serial_config, "protocol_version", 2));
+    VioEstimator vio(config, width, height, serial_version);
     io::Camera camera(tools::read<std::string>(camera_config, "device"), width, height,
       rm_drone::get(camera_config, "rotation_deg", 0));
-    io::Serial serial(tools::read<std::string>(serial_config, "device"), tools::read<int>(serial_config, "baud"));
+    io::Serial serial(tools::read<std::string>(serial_config, "device"),
+      tools::read<int>(serial_config, "baud"), io::Serial::ReceiveMode::imu, serial_version);
     VioRecorder recorder(output_path);
     tools::Telemetry telemetry(rm_drone::get(config, "debug", false), "vio_test", true);
 

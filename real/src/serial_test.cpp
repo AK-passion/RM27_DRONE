@@ -21,14 +21,19 @@ int main(int argc, char **argv)
   try {
     const auto config = tools::load(argv[1]);
     const auto settings = config["serial"];
-    io::Serial serial(tools::read<std::string>(settings, "device"), tools::read<int>(settings, "baud"));
+    const auto version = io::protocol_version_from_int(
+      rm_drone::get(settings, "protocol_version", 2));
+    io::Serial serial(tools::read<std::string>(settings, "device"),
+      tools::read<int>(settings, "baud"), io::Serial::ReceiveMode::imu, version);
 
     tools::Telemetry telemetry(rm_drone::get(config, "debug", false), "serial_test");
     std::size_t received = 0;
     int sequence = 1;
     auto next_send = std::chrono::steady_clock::now();
 
-    std::cout << "receive_time_ns,gx_rad_s,gy_rad_s,gz_rad_s,ax_m_s2,ay_m_s2,az_m_s2,qw,qx,qy,qz,status_flags\n";
+    // v1 的 sequence 和 sample_timestamp_ns 恒为 0，表示飞控未提供。
+    std::cout << "receive_time_ns,sequence,sample_timestamp_ns,"
+                 "gx_rad_s,gy_rad_s,gz_rad_s,ax_m_s2,ay_m_s2,az_m_s2,qw,qx,qy,qz,status_flags\n";
     std::cout << std::setprecision(9);
     while (true) {
       const auto now = std::chrono::steady_clock::now();
@@ -43,7 +48,8 @@ int main(int argc, char **argv)
       }
       const auto batch = serial.read_imu();
       for (const auto &packet : batch.packets) {
-        std::cout << batch.received_at_ns;
+        std::cout << batch.received_at_ns << ',' << packet.sequence << ','
+                  << packet.sample_timestamp_ns;
         for (float component : packet.angular_velocity_rad_s) std::cout << ',' << component;
         for (float component : packet.specific_force_m_s2) std::cout << ',' << component;
         for (float component : packet.world_from_body_wxyz) std::cout << ',' << component;

@@ -66,15 +66,24 @@ if(RM_ENABLE_OPENVINO)
   endif()
 endif()
 
+# M1 strike milestone: target state in the VIO local frame and a velocity/yaw
+# terminal controller. It is independent of OpenVINS/Serial so it can be tested
+# with synthetic detections and poses.
+add_library(rm_strike STATIC
+  tasks/strike/target_tracker.cpp
+  tasks/strike/strike.cpp)
+target_include_directories(rm_strike PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(rm_strike PUBLIC rm_vision yaml-cpp)
+
 # ---------------------------------------------------------------------------
 # Hardware diagnostics kept from the existing real/ tooling.
 # ---------------------------------------------------------------------------
 add_executable(drone
   src/main.cpp
-  tasks/mission/mission.cpp
+  src/diagnostics.cpp
   io/camera/camera.cpp)
 target_include_directories(drone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(drone PRIVATE rm_vision rm_telemetry Threads::Threads)
+target_link_libraries(drone PRIVATE rm_vision rm_strike rm_telemetry Threads::Threads)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(capture calibration/capture.cpp io/camera/camera.cpp)
@@ -101,6 +110,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(serial_test PRIVATE rm_telemetry yaml-cpp Threads::Threads ${OpenCV_LIBS})
   install(TARGETS serial_test RUNTIME DESTINATION bin)
 endif()
+
+# Portable synthetic test for the M1 tracker/controller (no camera or UART).
+add_executable(strike_test src/strike_test.cpp)
+target_link_libraries(strike_test PRIVATE rm_strike)
+
+# Portable serial protocol v1/v2 decoder test (no UART/Linux dependency).
+add_executable(serial_protocol_test src/serial_protocol_test.cpp)
+target_include_directories(serial_protocol_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+enable_testing()
+add_test(NAME strike_test COMMAND strike_test)
+add_test(NAME serial_protocol_test COMMAND serial_protocol_test)
 
 if(RM_ENABLE_VIO)
   set(OPENVINS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tasks/vio/open_vins")
@@ -138,7 +159,7 @@ if(RM_ENABLE_VIO)
   endif()
 endif()
 
-install(TARGETS drone calibrate_camera rm_planning rm_vision rm_marker
+install(TARGETS drone calibrate_camera rm_planning rm_vision rm_marker rm_strike
   RUNTIME DESTINATION bin
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib)
