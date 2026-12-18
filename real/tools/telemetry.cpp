@@ -433,9 +433,9 @@ struct Telemetry::Impl {
       metrics->log(reinterpret_cast<const std::byte *>(data.data()), data.size(), ns);
     }
 
-    // 只有订阅图像时才进行 JPEG 编码；最多 2 FPS、宽度 480 px。
+    // 只有订阅图像时才进行 JPEG 编码；默认最多 2 FPS，调用方自行定时可用 force。
     if (image_channel && image_channel->hasSinks() && !image.empty() &&
-        now - last_image >= std::chrono::milliseconds(500)) {
+        (force || now - last_image >= std::chrono::milliseconds(500))) {
       last_image = now;
       cv::Mat preview;
       const double scale = std::min(1.0, 480.0 / image.cols);

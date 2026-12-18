@@ -90,7 +90,7 @@ cd real/build
 ./calibrate_camera --oriented=true
 ```
 
-采图前停止其它占用相机的程序。默认请求 MJPG 1280×960、120 fps，不匹配时退出。标定预览单独由 `preview` 控制，连接 `ws://<板端IP>:8765`，在 Image 面板选择 `/camera/image`。预览最多 2 Hz，确认棋盘四边都有留白并保持静止后按回车。仅检测到全部内角点时保存无绘制的转正 PNG，输入 q 回车退出。默认目录 `real/calibration/images` 必须为空或尚未创建。
+采图前停止其它占用相机的程序。默认请求 MJPG 1280×960、30 fps，不匹配时退出。标定预览单独由 `preview` 控制，连接 `ws://<板端IP>:8765`，在 Image 面板选择 `/camera/image`。预览目标由 `preview_fps` 指定，默认 20 FPS，确认棋盘四边都有留白并保持静止后按回车。仅检测到全部内角点时保存无绘制的转正 PNG，输入 q 回车退出。默认目录 `real/calibration/images` 必须为空或尚未创建。
 
 采集 15–25 张，覆盖中央和边缘并改变距离和倾角。至少需要 10 张有效图。使用未经转正的原始图片时省略 `--oriented=true`。标定输出重投影误差、内参、畸变和分辨率，不自动改写 `main.yaml`。运行时应使用与标定一致的图像方向、分辨率和焦距。
 

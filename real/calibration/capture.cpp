@@ -5,6 +5,8 @@
 
 #include <poll.h>
 #include <cerrno>
+#include <chrono>
+#include <algorithm>
 #include <opencv2/imgproc.hpp>
 #include <filesystem>
 #include <iostream>
@@ -57,6 +59,9 @@ int main(int argc, char **argv)
     const int height = requested_height != 0 ? requested_height :
       tools::read<int>(camera_config, "image_height");
     const int fps = tools::read<int>(camera_config, "mjpg_fps");
+    const int preview_fps = rm_drone::get(config, "preview_fps", 20);
+    if (preview_fps <= 0 || preview_fps > 1000)
+      throw std::invalid_argument("preview_fps must be in [1, 1000]");
     if (fps <= 0 || width <= 0 || height <= 0 || pattern.width < 3 || pattern.height < 3) {
       throw std::invalid_argument("Set a positive MJPG fps, size and at least 3x3 inner corners");
     }
@@ -71,11 +76,16 @@ int main(int argc, char **argv)
               << "\nSaving oriented PNGs to " << fs::absolute(output)
               << "\nEnter: capture | q: quit\n" << std::flush;
 
+    using namespace std::chrono;
+    const auto period = microseconds(1000000 / preview_fps);
+    auto next_preview = steady_clock::now();
     std::size_t count = 0;
     while (true) {
       // 等待输入期间继续刷新预览，按回车后对实际要保存的这一帧重新检测。
       pollfd input{0, POLLIN, 0};
-      const int ready = ::poll(&input, 1, preview.enabled() ? 100 : -1);
+      // 用绝对时刻调度，扣除上一帧的检测和编码耗时。
+      const auto wait = ceil<milliseconds>(next_preview - steady_clock::now());
+      const int ready = ::poll(&input, 1, preview.enabled() ? std::max(0, int(wait.count())) : -1);
       if (ready < 0) {
         if (errno == EINTR) continue;
         throw std::runtime_error("Cannot poll terminal");
@@ -87,10 +97,18 @@ int main(int argc, char **argv)
       }
 
       const auto image = camera.read();
+      // 预览在缩略图上快速检测，按回车时仍检查完整分辨率的原图。
+      cv::Mat view = image;
+      if (!ready && image.cols > 480) {
+        const double scale = 480.0 / image.cols;
+        cv::resize(image, view, {}, scale, scale, cv::INTER_AREA);
+      }
       cv::Mat gray;
-      cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+      cv::cvtColor(view, gray, cv::COLOR_BGR2GRAY);
       std::vector<cv::Point2f> corners;
-      const bool found = cv::findChessboardCorners(gray, pattern, corners);
+      const int flags = cv::CALIB_CB_ADAPTIVE_THRESH | cv::CALIB_CB_NORMALIZE_IMAGE;
+      const bool found = cv::findChessboardCorners(gray, pattern, corners,
+        ready ? flags : flags | cv::CALIB_CB_FAST_CHECK);
       if (ready && found) {
         const auto path = output / (std::to_string(count + 1) + ".png");
         if (!cv::imwrite(path.string(), image))
@@ -101,12 +119,16 @@ int main(int argc, char **argv)
       }
 
       if (preview.enabled()) {
-        auto view = image.clone();
+        if (view.data == image.data) view = image.clone();
         if (found) cv::drawChessboardCorners(view, pattern, corners, true);
         const std::string status = found ? "Corners OK" : "Grid missing";
-        cv::putText(view, status + "   Saved: " + std::to_string(count), {16, 48},
-          cv::FONT_HERSHEY_SIMPLEX, 1.3, found ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 0, 255), 3);
-        preview.publish(view, {{"detected", found ? 1.0 : 0.0}, {"saved", static_cast<double>(count)}});
+        const double scale = view.cols / 1280.0;
+        cv::putText(view, status + "   Saved: " + std::to_string(count), {6, cvRound(48 * scale)},
+          cv::FONT_HERSHEY_SIMPLEX, 1.3 * scale, found ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 0, 255),
+          std::max(1, cvRound(3 * scale)));
+        preview.publish(view, {{"detected", found ? 1.0 : 0.0}, {"saved", static_cast<double>(count)}},
+          std::nullopt, true);
+        next_preview = std::max(next_preview + period, steady_clock::now());
       }
     }
     std::cout << "Captured " << count
