@@ -1,4 +1,4 @@
-// 参考 sp_vision/calibration/calibrate_camera.cpp：离线检测对称圆点并求解相机内参。
+// 离线检测棋盘格内角点并求解相机内参。
 #include "tools/config.hpp"
 
 #include <algorithm>
@@ -19,9 +19,9 @@ namespace fs = std::filesystem;
 
 constexpr const char *keys =
   "{help h usage ? |                       | Show help }"
-  "{config-path c  | real/configs/main.yaml | Project YAML file }"
+  "{config-path c  |                      | Calibration YAML (default: io/calibration.yaml) }"
   "{oriented       | false                 | Input images already have camera.rotation_deg applied }"
-  "{@images        | real/calibration/images | Directory of calibration images }";
+  "{@images        |                      | Image directory (default: calibration/images) }";
 
 std::vector<fs::path> image_files(const fs::path &directory)
 {
@@ -66,21 +66,26 @@ int main(int argc, char **argv)
     cli.printMessage();
     return 0;
   }
-  const auto directory = cli.get<std::string>(0);
-  const auto config_path = cli.get<std::string>("config-path");
+  fs::path directory = cli.get<std::string>(0);
+  fs::path config_path = cli.get<std::string>("config-path");
   const bool oriented = cli.get<bool>("oriented");
   if (!cli.check()) {
     cli.printErrors();
     return 1;
   }
   try {
-    const auto root = tools::load(config_path);
-    const auto board = root["calibration"];
+    const auto real = fs::canonical(argv[0]).parent_path().parent_path();
+    if (config_path.empty()) config_path = real / "io/calibration.yaml";
+    if (directory.empty()) directory = real / "calibration/images";
+    const auto root = tools::load(config_path.string());
+    const auto board = root["board"];
+    if (tools::read<std::string>(board, "type") != "chessboard")
+      throw std::invalid_argument("Expected board.type: chessboard");
     const cv::Size pattern(tools::read<int>(board, "pattern_cols"),
       tools::read<int>(board, "pattern_rows"));
-    const float spacing = tools::read<float>(board, "center_distance_mm");
+    const float spacing = tools::read<float>(board, "square_size_mm");
     if (pattern.width < 3 || pattern.height < 3 || !std::isfinite(spacing) || spacing <= 0) {
-      throw std::invalid_argument("Expected a symmetric grid with at least 3x3 centers and positive spacing");
+      throw std::invalid_argument("Expected at least 3x3 inner corners and board.square_size_mm > 0 in calibration.yaml");
     }
     const auto camera = root["camera"];
     if (tools::read<std::string>(camera, "camera_model") != "pinhole" ||
@@ -92,7 +97,7 @@ int main(int argc, char **argv)
       throw std::invalid_argument("camera.rotation_deg must be 0 or 180");
     }
 
-    // 按行生成圆点板的三维平面坐标，点间距单位为 mm。
+    // 按行生成棋盘格内角点的三维平面坐标，点间距单位为 mm。
     std::vector<cv::Point3f> grid;
     for (int y = 0; y < pattern.height; ++y) {
       for (int x = 0; x < pattern.width; ++x) grid.emplace_back(x * spacing, y * spacing, 0);
@@ -113,12 +118,14 @@ int main(int argc, char **argv)
       }
       // 原始输入按运行时配置旋转；已旋转的图像不能再转一次。
       if (!oriented && rotation == 180) cv::rotate(image, image, cv::ROTATE_180);
-      std::vector<cv::Point2f> centers;
-      if (!cv::findCirclesGrid(image, pattern, centers, cv::CALIB_CB_SYMMETRIC_GRID)) {
-        std::cerr << "Grid not found: " << file << '\n';
+      std::vector<cv::Point2f> corners;
+      if (!cv::findChessboardCorners(image, pattern, corners)) {
+        std::cerr << "Chessboard not found: " << file << '\n';
         continue;
       }
-      image_points.push_back(std::move(centers));
+      cv::cornerSubPix(image, corners, {5, 5}, {-1, -1},
+        {cv::TermCriteria::EPS | cv::TermCriteria::COUNT, 30, 0.01});
+      image_points.push_back(std::move(corners));
       accepted.push_back(file);
       std::cerr << "Accepted: " << file << '\n';
     }

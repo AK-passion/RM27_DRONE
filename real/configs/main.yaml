@@ -1,11 +1,5 @@
 debug: false  # true：启动 Foxglove；false：不启动服务、不编码调试图像
 
-# 内参标定用的对称圆点板；以下是 SP 示例值，请按实际标定板填写。
-calibration:
-  pattern_cols: 10
-  pattern_rows: 7
-  center_distance_mm: 40.0  # 相邻圆心间距，不是圆的直径
-
 # traj_test 使用固定 AK 协议，接收 29 字节状态，发送 13 字节目标。
 serial:
   device: "/dev/ttyS2"

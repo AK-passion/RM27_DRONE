@@ -88,7 +88,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions(traj_test PRIVATE RM_DRONE_LINUX_UART)
   add_executable(capture calibration/capture.cpp io/camera/camera.cpp)
   target_include_directories(capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-  target_link_libraries(capture PRIVATE yaml-cpp Threads::Threads ${OpenCV_LIBS})
+  target_link_libraries(capture PRIVATE rm_telemetry yaml-cpp Threads::Threads ${OpenCV_LIBS})
   install(TARGETS capture RUNTIME DESTINATION bin)
 
   target_sources(drone PRIVATE io/serial/serial.cpp)

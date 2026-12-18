@@ -28,7 +28,8 @@ class Camera {
     std::chrono::steady_clock::time_point received_at;
   };
 
-  Camera(const std::string &device, int width, int height, int rotation_deg = 0);
+  // mjpg_fps > 0 时要求指定的 MJPG 帧率，默认沿用设备帧率并允许 YUYV。
+  Camera(const std::string &device, int width, int height, int rotation_deg = 0, int mjpg_fps = 0);
   ~Camera();
 
   cv::Mat read();

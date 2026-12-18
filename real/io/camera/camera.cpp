@@ -60,10 +60,10 @@ struct Camera::Impl {
   std::size_t bytes_per_line = 0;
   bool streaming = false;
 
-  Impl(const std::string &device, int requested_width, int requested_height)
+  Impl(const std::string &device, int requested_width, int requested_height, int mjpg_fps)
   {
     try {
-      open(device, requested_width, requested_height);
+      open(device, requested_width, requested_height, mjpg_fps);
     } catch (...) {
       // 构造失败时析构函数不会运行，先自行释放已占用的资源。
       close();
@@ -76,7 +76,7 @@ struct Camera::Impl {
   Impl(const Impl &) = delete;
   Impl &operator=(const Impl &) = delete;
 
-  void open(const std::string &device, int requested_width, int requested_height)
+  void open(const std::string &device, int requested_width, int requested_height, int mjpg_fps)
   {
     fd = ::open(device.c_str(), O_RDWR | O_NONBLOCK);
     if (fd < 0) {
@@ -103,6 +103,7 @@ struct Camera::Impl {
     v4l2_format format{};
     bool negotiated = false;
     for (const auto candidate : candidates) {
+      if (mjpg_fps && candidate != V4L2_PIX_FMT_MJPEG) break;
       v4l2_format attempt{};
       attempt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
       attempt.fmt.pix.width = static_cast<std::uint32_t>(requested_width);
@@ -119,7 +120,8 @@ struct Camera::Impl {
       }
     }
     if (!negotiated) {
-      throw std::runtime_error("USB camera does not support MJPG or YUYV at " +
+      throw std::runtime_error(std::string("USB camera does not support ") +
+        (mjpg_fps ? "MJPG at " : "MJPG or YUYV at ") +
         std::to_string(requested_width) + "x" + std::to_string(requested_height) + ": " + device);
     }
     pixel_format = format.fmt.pix.pixelformat;
@@ -130,6 +132,23 @@ struct Camera::Impl {
         bytes_per_line < static_cast<std::size_t>(width) * 2) {
       // 个别驱动不填 bytesperline；YUYV 紧密打包时每像素 2 字节。
       bytes_per_line = static_cast<std::size_t>(width) * 2;
+    }
+
+    if (mjpg_fps) {
+      v4l2_streamparm params{};
+      params.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+      auto &interval = params.parm.capture.timeperframe;
+      interval = {1, static_cast<std::uint32_t>(mjpg_fps)};
+      if (xioctl(fd, VIDIOC_S_PARM, &params) < 0 ||
+          xioctl(fd, VIDIOC_G_PARM, &params) < 0) {
+        throw_errno(errno, "Cannot set or read camera frame rate: " + device);
+      }
+      if (!interval.numerator ||
+          interval.denominator != static_cast<std::uint64_t>(mjpg_fps) * interval.numerator) {
+        throw std::runtime_error("Requested MJPG " + std::to_string(mjpg_fps) +
+          " fps, driver returned " + std::to_string(interval.denominator) + "/" +
+          std::to_string(interval.numerator) + " fps");
+      }
     }
 
     v4l2_requestbuffers request{};
@@ -278,8 +297,9 @@ struct Camera::Impl {
 struct Camera::Impl {
   cv::VideoCapture camera;
 
-  Impl(const std::string &device, int width, int height)
+  Impl(const std::string &device, int width, int height, int mjpg_fps)
   {
+    if (mjpg_fps) throw std::invalid_argument("Explicit MJPG frame rate requires Linux V4L2");
     camera.open(device, cv::CAP_V4L2);
     if (!camera.isOpened()) {
       throw std::runtime_error("Cannot open USB camera: " + device);
@@ -301,13 +321,13 @@ struct Camera::Impl {
 
 #endif
 
-Camera::Camera(const std::string &device, int width, int height, int rotation_deg)
+Camera::Camera(const std::string &device, int width, int height, int rotation_deg, int mjpg_fps)
     : size_(width, height), rotation_deg_(rotation_deg)
 {
   if (rotation_deg_ != 0 && rotation_deg_ != 180) {
     throw std::invalid_argument("Camera rotation_deg must be 0 or 180");
   }
-  impl_ = std::make_unique<Impl>(device, width, height);
+  impl_ = std::make_unique<Impl>(device, width, height, mjpg_fps);
   worker_ = std::thread(&Camera::capture, this);
 }
 

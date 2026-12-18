@@ -77,18 +77,22 @@ timeout 30s ./real/build/camera_test --width=640 --height=480
 
 ## 相机内参标定
 
-参考 `sp_vision` 的对称圆点板流程。先在 `main.yaml` 的 `calibration` 段填写实际横向/纵向圆点数和相邻圆心距（mm）。用同一相机、同一分辨率和焦距采集 15–25 张原始图片，覆盖画面中央和边缘，并改变距离与倾角。程序至少需要 10 张识别成功的图片。
+采集与离线标定共用 `real/io/calibration.yaml`。棋盘格为 10×7 个方格，配置填写 9 列、6 行内角点。可先采图，标定前将 `board.square_size_mm` 改为打印后单个方格的实测边长（毫米）。
+
+在仓库根目录运行以下命令。预览需要下节的 Foxglove SDK。
 
 ```bash
-cmake -S real -B real/build
+cmake -S real -B real/build -DRM_ENABLE_OPENVINO=OFF \
+  -DRM_ENABLE_FOXGLOVE=ON -DCMAKE_PREFIX_PATH="$HOME/foxglove-sdk/foxglove"
 cmake --build real/build --target capture calibrate_camera --parallel 1
-
-# 示例采集分辨率，换成你实际准备用的尺寸；按回车采图，输入 q 退出。
-./real/build/capture --width=640 --height=480
-./real/build/calibrate_camera real/calibration/images --oriented=true
+cd real/build
+./capture
+./calibrate_camera --oriented=true
 ```
 
-采图时先停止其它占用 USB 相机的程序。`capture` 只保存识别到圆点板的帧，并已按运行时方向旋转。若用其它方式采图，原始图片默认按 `camera.rotation_deg` 旋转；如果输入已经按运行时方向旋转过，追加 `--oriented=true`。终端输出每张图的重投影误差和可复制到 `camera:` 下的内参、四参数畸变与分辨率。不会自动改写配置。
+采图前停止其它占用相机的程序。默认请求 MJPG 1280×960、120 fps，不匹配时退出。标定预览单独由 `preview` 控制，连接 `ws://<板端IP>:8765`，在 Image 面板选择 `/camera/image`。预览最多 2 Hz，确认棋盘四边都有留白并保持静止后按回车。仅检测到全部内角点时保存无绘制的转正 PNG，输入 q 回车退出。默认目录 `real/calibration/images` 必须为空或尚未创建。
+
+采集 15–25 张，覆盖中央和边缘并改变距离和倾角。至少需要 10 张有效图。使用未经转正的原始图片时省略 `--oriented=true`。标定输出重投影误差、内参、畸变和分辨率，不自动改写 `main.yaml`。运行时应使用与标定一致的图像方向、分辨率和焦距。
 
 ## 局域网调试（Foxglove）
 
