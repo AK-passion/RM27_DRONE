@@ -6,156 +6,27 @@ calibration:
   pattern_rows: 7
   center_distance_mm: 40.0  # 相邻圆心间距，不是圆的直径
 
-# OpenVINS 参数。相机和 IMU 标定值目前沿用模板，实测后在这里替换。
-vio:
-  verbosity: "INFO"
-
-  use_fej: true
-  integration: "rk4"
-  use_stereo: false
-  max_cameras: 1
-
-  calib_cam_extrinsics: false
-  calib_cam_intrinsics: false
-  calib_cam_timeoffset: false
-  calib_imu_intrinsics: false
-  calib_imu_g_sensitivity: false
-
-  # 滤波器保留的历史相机位姿数量上限。
-  max_clones: 11
-  max_slam: 40
-  max_slam_in_update: 25
-  max_msckf_in_update: 40
-  dt_slam_delay: 1
-
-  # 重力加速度，单位 m/s²。
-  gravity_mag: 9.81
-
-  feat_rep_msckf: "GLOBAL_3D"
-  feat_rep_slam: "ANCHORED_MSCKF_INVERSE_DEPTH"
-  feat_rep_aruco: "ANCHORED_MSCKF_INVERSE_DEPTH"
-
-  # 停在机库里时用 ZUPT 完成静止初始化（不需要等待起飞时的“急动”）
-  try_zupt: true
-  zupt_chi2_multipler: 1
-  zupt_max_velocity: 0.1
-  zupt_noise_multiplier: 10
-  zupt_max_disparity: 0.0
-  zupt_only_at_beginning: true
-
-  # 初始化使用的观测窗口，单位秒。
-  init_window_time: 1.0
-  init_imu_thresh: 4.0
-  init_max_disparity: 3.0
-  init_max_features: 120
-
-  init_dyn_use: false
-  init_dyn_mle_opt_calib: false
-  init_dyn_mle_max_iter: 50
-  init_dyn_mle_max_time: 0.05
-  init_dyn_mle_max_threads: 4
-  init_dyn_num_pose: 6
-  init_dyn_min_deg: 10.0
-  init_dyn_inflation_ori: 10
-  init_dyn_inflation_vel: 100
-  init_dyn_inflation_bg: 10
-  init_dyn_inflation_ba: 100
-  init_dyn_min_rec_cond: 1e-12
-  init_dyn_bias_g: [ 0.0, 0.0, 0.0 ]
-  init_dyn_bias_a: [ 0.0, 0.0, 0.0 ]
-
-  # 是否记录 OpenVINS 内部耗时。
-  record_timing_information: false
-  record_timing_filepath: "/tmp/traj_timing.txt"
-
-  # 是否保存 OpenVINS 完整状态。
-  save_total_state: false
-  filepath_est: "/tmp/ov_estimate.txt"
-  filepath_std: "/tmp/ov_estimate_std.txt"
-  filepath_gt: "/tmp/ov_groundtruth.txt"
-
-  # 用 KLT 光流跟踪特征。
-  use_klt: true
-  # 每张图像跟踪的特征点目标数量。
-  num_pts: 150
-  fast_threshold: 15
-  grid_x: 5
-  grid_y: 4
-  min_px_dist: 12
-  knn_ratio: 0.70
-  track_frequency: 31.0
-  downsample_cameras: false
-  num_opencv_threads: 2
-  histogram_method: "NONE"
-
-  use_aruco: false
-  num_aruco: 1024
-  downsize_aruco: true
-
-  up_msckf_sigma_px: 1
-  up_msckf_chi2_multipler: 1
-  up_slam_sigma_px: 1
-  up_slam_chi2_multipler: 1
-  up_aruco_sigma_px: 1
-  up_aruco_chi2_multipler: 1
-
-  use_mask: false
-
-  # 相机标定。T_imu_cam 将相机坐标转换到 IMU 坐标，平移单位为米。
-  cam0:
-    T_imu_cam: # R_CtoI, p_CinI
-      - [0.000000000, -0.605186406, 0.796083799, 0.045000000]
-      - [-1.000000000, 0.000000000, 0.000000000, 0.025000000]
-      - [0.000000000, -0.796083799, -0.605186406, 0.008000000]
-      - [0.000000000, 0.000000000, 0.000000000, 1.000000000]
-    cam_overlaps: []
-    rostopic: /camera/image_raw  # replaced by the host's mono color stream; offline replay uses cam0/data
-
-  # IMU 标定。噪声密度、随机游走和采样频率按设备实测填写。
-  imu0:
-    T_i_b:
-      - [1.0, 0.0, 0.0, 0.0]
-      - [0.0, 1.0, 0.0, 0.0]
-      - [0.0, 0.0, 1.0, 0.0]
-      - [0.0, 0.0, 0.0, 1.0]
-    accelerometer_noise_density: 1.5000e-02
-    accelerometer_random_walk: 6.0000e-04
-    gyroscope_noise_density: 1.5000e-03
-    gyroscope_random_walk: 3.0000e-05
-    rostopic: /drone/imu
-    # IMU 时间偏移，单位秒。
-    time_offset: 0.0
-    # 标定时的 IMU 采样频率，单位 Hz。
-    update_rate: 500.0
-    model: "kalibr"
-    Tw:
-      - [ 1.0, 0.0, 0.0 ]
-      - [ 0.0, 1.0, 0.0 ]
-      - [ 0.0, 0.0, 1.0 ]
-    R_IMUtoGYRO:
-      - [ 1.0, 0.0, 0.0 ]
-      - [ 0.0, 1.0, 0.0 ]
-      - [ 0.0, 0.0, 1.0 ]
-    Ta:
-      - [ 1.0, 0.0, 0.0 ]
-      - [ 0.0, 1.0, 0.0 ]
-      - [ 0.0, 0.0, 1.0 ]
-    R_IMUtoACC:
-      - [ 1.0, 0.0, 0.0 ]
-      - [ 0.0, 1.0, 0.0 ]
-      - [ 0.0, 0.0, 1.0 ]
-    Tg:
-      - [ 0.0, 0.0, 0.0 ]
-      - [ 0.0, 0.0, 0.0 ]
-      - [ 0.0, 0.0, 0.0 ]
-
-# 串口诊断、serial_test 和 vio_test 使用。
+# traj_test 使用固定 AK 协议，接收 29 字节状态，发送 13 字节目标。
 serial:
   device: "/dev/ttyS2"
   baud: 115200
-  # 接收协议版本：2 = 38 字节帧（带 sequence 和 sample_timestamp_ns），
-  # 1 = 旧的 25 字节帧。发送帧始终是 13 字节，不受此开关影响。
-  protocol_version: 2
+
+# ArUco 跟随测试，外参统一使用 camera.T_body_from_camera。
+traj_test:
+  standoff_m: 0.30                       # 机体原点沿码面外法线的距离
+  intrinsics_calibrated: false           # 录入实测内参和畸变后再启用控制
+
+# 五次多项式轨迹规划。离线试用初值，实机上限待电控确认。
+# XY 限制水平向量的模长，Z 限制垂直分量的绝对值。
+planning:
+  max_velocity_xy: 2.0       # m/s
+  max_velocity_z: 1.0        # m/s
+  max_acceleration_xy: 2.0   # m/s²
+  max_acceleration_z: 1.0    # m/s²
+  max_jerk_xy: 5.0           # m/s³
+  max_jerk_z: 3.0            # m/s³
+  max_yaw_rate: 1.0          # rad/s，约 57°/s
+  max_yaw_acceleration: 2.0  # rad/s²，约 115°/s²
 
 # 机库任务参数。null 由你按场地填写，距离单位是米，角度是度。
 # 机库坐标系固定。水平方向 [x, y] 从出库观察点起算。
@@ -169,7 +40,7 @@ hangar_task:
   marker_enable_radius_m: null
   position_tolerance_m: null
   yaw_tolerance_deg: null
-  # 此处 odom 指机库固定系，OpenVINS 自己的局部系另行对齐。
+  # 此处 odom 指机库固定系，项目局部系另行对齐。
   # 标记中心在机库系中的 XYZ，单位为米。
   T_aruco2odom: [-1.0, 0.0, 1.0]
   # 将标记系向量转到机库系。标记 +X、+Y、+Z 分别指向机库 +Y、+Z、+X。
@@ -184,7 +55,7 @@ camera:
   # 同一颗相机统一使用针孔投影与四参数径向切向畸变模型。
   camera_model: pinhole
   distortion_model: radtan
-  # 倒置安装旋转最新消费帧。内参和相机–IMU 外参须基于旋转后图像标定。
+  # 倒置安装旋转最新消费帧。内参和机体外参须基于旋转后图像标定。
   rotation_deg: 180
   device: "/dev/video0"
   # 临时台架性能测试参数，假定相机支持 640×480；非实测标定，禁止用于飞行。
@@ -198,28 +69,16 @@ camera:
   # 共用畸变系数 [k1,k2,p1,p2]；标定时固定 k3=0。
   distortion_coefficients: [0., 0., 0., 0.]
 
-  # 相机光心在 FLU 机体系中的 XYZ（m），暂沿用 VIO 模板外参。
-  T_camera2drone: [0.045, 0.025, 0.008]
-  # 相机光学系到 FLU 机体系的旋转矩阵，暂沿用 VIO 模板。
-  R_camera2drone:
-    - [0.0, -0.605186406, 0.796083799]
-    - [-1.0, 0.0, 0.0]
-    - [0.0, -0.796083799, -0.605186406]
-  # 本任务暂以 IMU 为机体原点，并假定 IMU 三轴与机体 FLU 一致。
-
-  # 行优先 4×4 相机到机体变换。现有诊断输出沿用 FRD，项目计划改用 FLU，标定前需先统一代码约定。
-  # 标定后可按下面的四行填写，tx、ty、tz 的单位是米。
-  #   - [r00, r01, r02, tx]
-  #   - [r10, r11, r12, ty]
-  #   - [r20, r21, r22, tz]
-  #   - [0, 0, 0, 1]
+  # 正向图像的光学系（右、下、前）→ FRD 机体系（前、右、下）。
+  # 画面已旋转 180°，此处不再补滚转。pitch = -15°，yaw = roll = 0。
+  # 光心相对机体原点前 0.05 m、右 0 m、下 0.01 m。
   T_body_from_camera:
-    - [0.0, -0.605186406, 0.796083799, 0.045]
-    - [-1.0, 0.0, 0.0, 0.025]
-    - [0.0, -0.796083799, -0.605186406, 0.008]
-    - [0.0, 0.0, 0.0, 1.0]
+    - [0.0, -0.2588190451, 0.9659258263, 0.05]
+    - [1.0,  0.0,          0.0,          0.0]
+    - [0.0,  0.9659258263, 0.2588190451, 0.01]
+    - [0.0,  0.0,          0.0,          1.0]
 
-# M1 strike: fixed target, VIO local frame, velocity/yaw command to the FC.
+# M1 strike: fixed target, local frame, offline velocity/yaw output.
 # The aircraft must already be airborne/hovering; no takeoff or land requests.
 strike:
   standoff_m: 1.2
@@ -230,7 +89,6 @@ strike:
   lateral_gain: 1.5
   max_terminal_speed_m_s: 0.9
   impact_distance_m: 0.10
-  impact_accel_threshold_m_s2: 3.0
   impact_timeout_s: 2.5
   egress_distance_m: 0.5
   egress_speed_m_s: 0.4
@@ -278,7 +136,7 @@ vision:
   yolo_threads: 2
   landing_dictionary_id: 0      # cv::aruco::DICT_4X4_50
   landing_marker_id: 0
-  landing_marker_side_m: 0.10
+  landing_marker_side_m: 0.12
   landing_marker_offset_m: [0.0, 0.0, 0.0]
   landing_min_distance: 0.12
   landing_max_distance: 4.0

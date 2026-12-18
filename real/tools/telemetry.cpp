@@ -313,8 +313,8 @@ struct Telemetry::Impl {
     : server(start_server(mode))
   {
     if (show_pose) {
-      transform.emplace(checked(msg::FrameTransformChannel::create("/vio/transform")));
-      trajectory.emplace(checked(msg::SceneUpdateChannel::create("/vio/trajectory")));
+      transform.emplace(checked(msg::FrameTransformChannel::create("/local/transform")));
+      trajectory.emplace(checked(msg::SceneUpdateChannel::create("/local/trajectory")));
     }
 #ifdef __linux__
     try {
@@ -463,13 +463,13 @@ struct Telemetry::Impl {
     }
 
     if (!valid || !transform) return;
-    // VIO 局部坐标系下的机体位姿；SDK 四元数顺序为 xyzw。
+    // 局部坐标系下的机体位姿；SDK 四元数顺序为 xyzw。
     const auto &p = pose->position_m;
     const auto &q = pose->orientation_wxyz;
     if (transform->hasSinks()) {
       msg::FrameTransform tf;
       tf.timestamp = stamp;
-      tf.parent_frame_id = "vio_local";
+      tf.parent_frame_id = "local";
       tf.child_frame_id = "drone";
       tf.translation = msg::Vector3{p[0], p[1], p[2]};
       tf.rotation = msg::Quaternion{q[1], q[2], q[3], q[0]};
@@ -485,7 +485,7 @@ struct Telemetry::Impl {
       line.points.assign(points.begin(), points.end());
       msg::SceneEntity entity;
       entity.timestamp = stamp;
-      entity.frame_id = "vio_local";
+      entity.frame_id = "local";
       entity.id = "trajectory";
       entity.frame_locked = true;
       entity.lines.push_back(std::move(line));

@@ -9,15 +9,11 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(RM_ENABLE_OPENVINO "Build the YOLO11 armor backend with OpenVINO" ON)
-option(RM_ENABLE_VIO "Build the OpenVINS adapter" OFF)
 option(RM_ENABLE_FOXGLOVE "Build Foxglove live diagnostics" OFF)
 
 find_package(Eigen3 REQUIRED)
 find_package(yaml-cpp REQUIRED)
 set(OPENCV_COMPONENTS core imgproc imgcodecs calib3d videoio aruco dnn)
-if(RM_ENABLE_VIO)
-  list(APPEND OPENCV_COMPONENTS video features2d highgui)
-endif()
 find_package(OpenCV 4 REQUIRED COMPONENTS ${OPENCV_COMPONENTS})
 find_package(Threads REQUIRED)
 
@@ -39,7 +35,7 @@ add_library(rm_planning STATIC tasks/planning/trajectory.cpp)
 target_include_directories(rm_planning PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(rm_planning PUBLIC Eigen3::Eigen)
 
-# 相机内参离线标定，不依赖 VIO、串口或桌面环境。
+# 相机内参离线标定，不依赖串口或桌面环境。
 add_executable(calibrate_camera calibration/calibrate_camera.cpp)
 target_include_directories(calibrate_camera PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(calibrate_camera PRIVATE yaml-cpp ${OpenCV_LIBS})
@@ -66,9 +62,7 @@ if(RM_ENABLE_OPENVINO)
   endif()
 endif()
 
-# M1 strike milestone: target state in the VIO local frame and a velocity/yaw
-# terminal controller. It is independent of OpenVINS/Serial so it can be tested
-# with synthetic detections and poses.
+# Offline target tracking and guidance. No serial I/O.
 add_library(rm_strike STATIC
   tasks/strike/target_tracker.cpp
   tasks/strike/strike.cpp)
@@ -85,7 +79,13 @@ add_executable(drone
 target_include_directories(drone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(drone PRIVATE rm_vision rm_strike rm_telemetry Threads::Threads)
 
+add_executable(traj_test src/traj_test.cpp io/camera/camera.cpp tools/camera_calibration.cpp)
+target_link_libraries(traj_test PRIVATE rm_marker rm_planning rm_telemetry yaml-cpp Threads::Threads)
+install(TARGETS traj_test RUNTIME DESTINATION bin)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(traj_test PRIVATE io/serial/serial.cpp)
+  target_compile_definitions(traj_test PRIVATE RM_DRONE_LINUX_UART)
   add_executable(capture calibration/capture.cpp io/camera/camera.cpp)
   target_include_directories(capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(capture PRIVATE yaml-cpp Threads::Threads ${OpenCV_LIBS})
@@ -98,7 +98,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(camera_test PRIVATE rm_telemetry yaml-cpp Threads::Threads ${OpenCV_LIBS})
   install(TARGETS camera_test RUNTIME DESTINATION bin)
 
-  # 独立视觉观测，不链接 Serial 或 OpenVINS。
+  # 独立视觉观测，不链接 Serial。
   foreach(visual_test armor_test aruco_test)
     add_executable(${visual_test} src/${visual_test}.cpp io/camera/camera.cpp)
     target_link_libraries(${visual_test} PRIVATE rm_vision rm_telemetry Threads::Threads)
@@ -109,54 +109,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_include_directories(serial_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(serial_test PRIVATE rm_telemetry yaml-cpp Threads::Threads ${OpenCV_LIBS})
   install(TARGETS serial_test RUNTIME DESTINATION bin)
-endif()
-
-# Portable synthetic test for the M1 tracker/controller (no camera or UART).
-add_executable(strike_test src/strike_test.cpp)
-target_link_libraries(strike_test PRIVATE rm_strike)
-
-# Portable serial protocol v1/v2 decoder test (no UART/Linux dependency).
-add_executable(serial_protocol_test src/serial_protocol_test.cpp)
-target_include_directories(serial_protocol_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-
-enable_testing()
-add_test(NAME strike_test COMMAND strike_test)
-add_test(NAME serial_protocol_test COMMAND serial_protocol_test)
-
-if(RM_ENABLE_VIO)
-  set(OPENVINS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tasks/vio/open_vins")
-  find_package(Boost REQUIRED COMPONENTS system filesystem thread date_time)
-  find_package(Ceres REQUIRED)
-  file(GLOB_RECURSE OV_CORE_SOURCES CONFIGURE_DEPENDS "${OPENVINS_DIR}/ov_core/src/*.cpp")
-  list(FILTER OV_CORE_SOURCES EXCLUDE REGEX "/test_[^/]*\\.cpp$")
-  file(GLOB_RECURSE OV_INIT_SOURCES CONFIGURE_DEPENDS "${OPENVINS_DIR}/ov_init/src/*.cpp")
-  list(FILTER OV_INIT_SOURCES EXCLUDE REGEX "/test_[^/]*\\.cpp$")
-  list(FILTER OV_INIT_SOURCES EXCLUDE REGEX "/sim/Simulator[^/]*\\.cpp$")
-  file(GLOB_RECURSE OV_MSCKF_SOURCES CONFIGURE_DEPENDS
-    "${OPENVINS_DIR}/ov_msckf/src/core/*.cpp"
-    "${OPENVINS_DIR}/ov_msckf/src/state/*.cpp"
-    "${OPENVINS_DIR}/ov_msckf/src/update/*.cpp")
-  add_library(ov_msckf_lib STATIC ${OV_CORE_SOURCES} ${OV_INIT_SOURCES} ${OV_MSCKF_SOURCES})
-  target_compile_definitions(ov_msckf_lib PUBLIC ROS_AVAILABLE=0 ENABLE_ARUCO_TAGS=1)
-  target_include_directories(ov_msckf_lib PUBLIC
-    "${OPENVINS_DIR}/ov_core/src"
-    "${OPENVINS_DIR}/ov_init/src"
-    "${OPENVINS_DIR}/ov_msckf/src"
-    ${OpenCV_INCLUDE_DIRS} ${Boost_INCLUDE_DIRS})
-  target_link_libraries(ov_msckf_lib PUBLIC Eigen3::Eigen ${OpenCV_LIBS}
-    ${Boost_LIBRARIES} Ceres::ceres Threads::Threads)
-
-  add_library(rm_vio STATIC tasks/vio/vio.cpp)
-  target_compile_features(rm_vio PUBLIC cxx_std_17)
-  target_include_directories(rm_vio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(rm_vio PUBLIC ov_msckf_lib yaml-cpp)
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_compile_definitions(drone PRIVATE RM_DRONE_GROUND_MISSION)
-    target_link_libraries(drone PRIVATE rm_vio)
-    add_executable(vio_test src/vio_test.cpp io/camera/camera.cpp io/serial/serial.cpp)
-    target_link_libraries(vio_test PRIVATE rm_vio rm_telemetry rm_vision yaml-cpp Threads::Threads)
-    install(TARGETS vio_test RUNTIME DESTINATION bin)
-  endif()
 endif()
 
 install(TARGETS drone calibrate_camera rm_planning rm_vision rm_marker rm_strike

@@ -5,6 +5,7 @@
 #include <optional>
 #include <vector>
 #include <opencv2/core.hpp>
+#include <opencv2/calib3d.hpp>
 
 namespace landing
 {
@@ -30,6 +31,7 @@ std::optional<MarkerPose> estimate_marker_pose(
 // 返回匹配的图像角点、相对位姿和平均重投影误差（px）。
 std::optional<MarkerObservation> detect_marker(
   const cv::Mat &image, const cv::Mat &intrinsics, const cv::Mat &distortion,
-  int dictionary, int marker_id, float side_m);
+  int dictionary, int marker_id, float side_m,
+  cv::SolvePnPMethod method = cv::SOLVEPNP_IPPE_SQUARE);
 
 }  // namespace landing

@@ -45,7 +45,7 @@ class ThreadSafeQueue {
   // Return an empty result on timeout, or when the closed queue has drained.
   std::optional<T> pop_for(std::chrono::milliseconds timeout) {
     std::unique_lock<std::mutex> lock(mutex_);
-    if (!ready_.wait_for(lock, timeout, [this] { return closed_ || !queue_.empty(); })) {
+    if (timeout.count() > 0 && !ready_.wait_for(lock, timeout, [this] { return closed_ || !queue_.empty(); })) {
       return std::nullopt;
     }
     if (error_) std::rethrow_exception(error_);

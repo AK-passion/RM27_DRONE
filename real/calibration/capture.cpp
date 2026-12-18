@@ -1,4 +1,4 @@
-// 对应 SP 标定流程中的 capture：只保存相机图像，不采集 IMU 或姿态。
+// 对应 SP 标定流程中的 capture：只保存相机图像。
 #include "io/camera/camera.hpp"
 #include "tools/config.hpp"
 
@@ -66,7 +66,7 @@ int main(int argc, char **argv)
       if (!std::getline(std::cin, command) || command == "q") break;
       if (!command.empty()) continue;
 
-      // 与 VIO 使用同一 Camera，保存的原图已完成运行时方向旋转。
+      // 保存的原图已完成运行时方向旋转。
       const auto image = camera.read();
       std::vector<cv::Point2f> centers;
       if (!cv::findCirclesGrid(image, pattern, centers, cv::CALIB_CB_SYMMETRIC_GRID)) {

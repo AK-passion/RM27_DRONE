@@ -95,7 +95,7 @@ int main(int argc, char **argv)
                   << " poses=" << detections.armors.size() << " processing_ms=" << ms << std::endl;
         for (const auto &d : detections.armors) {
           const Eigen::Vector3d p = calibration.body_from_camera * d.camera_translation;
-          std::cout << "body xyz (m): " << p.transpose()
+          std::cout << "body FRD xyz (m): " << p.transpose()
                     << " reprojection_px=" << d.reprojection_error << '\n';
         }
         last_report = now;

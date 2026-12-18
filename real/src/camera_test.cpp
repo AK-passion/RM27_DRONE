@@ -60,7 +60,7 @@ int main(int argc, char **argv)
       throw std::invalid_argument("Set positive width, height, seconds and an output path");
     }
 
-    // 使用与 VIO 完全相同的相机驱动、分辨率检查和 180 度旋转逻辑。
+    // 使用与轨迹测试相同的相机驱动、分辨率检查和 180 度旋转逻辑。
     std::cout << "Opening " << device << " at " << width << 'x' << height << std::endl;
     io::Camera camera(device, width, height, tools::read<int>(config, "rotation_deg"));
     const auto first = camera.read_frame();

@@ -1,52 +1,63 @@
 #pragma once
 
-#include <vector>
-#include <Eigen/Dense>
+#include <Eigen/Core>
+#include <optional>
 
 namespace rm_drone
 {
 
-// 独立数学轨迹，供离线分析使用。位置、速度和加速度须处于同一参考系。
-struct TrajState
+// 局部规划坐标轴与 NED 一致，位置相对于本次规划原点。单位为 m、s、rad。
+struct MotionState
 {
-  Eigen::Vector3d p, v, a;
+  Eigen::Vector3d position = Eigen::Vector3d::Zero();
+  Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
+  Eigen::Vector3d acceleration = Eigen::Vector3d::Zero();
+  double yaw = 0.0;
+  double yaw_rate = 0.0;
 };
 
-class MinSnapTrajectory
+// XY 限制作用于水平向量的模长，Z 和航向限制作用于绝对值。
+struct MotionLimits
+{
+  double max_velocity_xy{};
+  double max_velocity_z{};
+  double max_acceleration_xy{};
+  double max_acceleration_z{};
+  double max_jerk_xy{};
+  double max_jerk_z{};
+  double max_yaw_rate{};
+  double max_yaw_acceleration{};
+};
+
+class Trajectory
 {
 public:
-  // 只在求解、边界残差和速度/加速度限制都通过后写入本对象。失败时保持原轨迹。
-  bool generate(const std::vector<Eigen::Vector3d> & waypoints, const Eigen::Vector3d & v0, const Eigen::Vector3d & a0,
-    const Eigen::Vector3d & vf, double v_max, double a_max);
-  TrajState sample(double t) const;
-  double duration() const {return total_;}
-  bool empty() const {return !approved_;}
-  bool valid() const {return approved_;}
-  double peakSpeed() const {return peak_v_;}
-  double peakAcc() const {return peak_a_;}
-  const std::vector<Eigen::Vector3d> & waypoints() const {return wps_;}
+  // t 为起点以来的秒数，超出区间取端点。航向连续展开，发送前由调用方折回。
+  MotionState sample(double t) const;
+  double duration() const {return duration_;}
 
 private:
-  struct Solved
-  {
-    std::vector<double> T;
-    std::vector<Eigen::Matrix<double, 8, 3>> coef;
-    double total{0};
-    double residual{0};
-    double peak_v{0};
-    double peak_a{0};
-  };
-  static TrajState sampleSolved(const Solved & sol, double t);
-  static bool solve(const std::vector<Eigen::Vector3d> & wps, const Eigen::Vector3d & v0, const Eigen::Vector3d & a0,
-    const Eigen::Vector3d & vf, const std::vector<double> & T, Solved & out);
-  static bool withinLimits(const Solved & s, double v_max, double a_max);
-  std::vector<double> T_;
-  std::vector<Eigen::Matrix<double, 8, 3>> coef_;
-  std::vector<Eigen::Vector3d> wps_;
-  double total_{0.0};
-  double peak_v_{0.0};
-  double peak_a_{0.0};
-  bool approved_{false};
+  friend class TrajectoryPlanner;
+  Trajectory(const MotionState & start, const MotionState & goal, double duration);
+
+  // 各行依次为 X、Y、Z、yaw，列为归一化时间 u=t/T 的 0~5 次项。
+  Eigen::Matrix<double, 4, 6> coefficients_;
+  double duration_;
+};
+
+class TrajectoryPlanner
+{
+public:
+  // 所有限制必须为正且有限，否则构造时抛出 std::invalid_argument。
+  explicit TrajectoryPlanner(const MotionLimits & limits);
+
+  // 输入无效或在限定时长内未找到可行解时返回 std::nullopt。
+  std::optional<Trajectory> plan(const MotionState & start, const MotionState & goal) const;
+
+private:
+  double estimateDuration(const MotionState & start, const MotionState & goal) const;
+  bool checkLimits(const Trajectory & trajectory) const;
+  MotionLimits limits_;
 };
 
 }  // namespace rm_drone

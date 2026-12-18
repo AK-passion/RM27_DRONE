@@ -11,30 +11,12 @@
 #include <cstdint>
 #include <string>
 #include <mutex>
+#include <optional>
 #include <atomic>
 #include <thread>
 #include <vector>
 
 namespace io {
-
-// 发送包的业务接口仍是浮点 SI 单位，send() 统一转换为 int16。
-struct TxPacket {
-  // Linear velocity in the flight controller's world axes after alignment.
-  float vx;
-  float vy;
-  float vz;
-  // Absolute heading in the same world frame, radians, positive about +Z.
-  float yaw_rad = 0.0f;
-  std::uint8_t request_flags = 0;
-};
-
-struct ImuData {
-  // Sensor sample time mapped to the same monotonic clock as camera capture.
-  std::int64_t timestamp_ns;
-  // Both vectors are expressed in the calibrated IMU frame.
-  std::array<double, 3> angular_velocity_rad_s;
-  std::array<double, 3> specific_force_m_s2;
-};
 
 class Serial {
  public:
@@ -43,23 +25,24 @@ class Serial {
     std::size_t size{};
   };
 
-  struct ImuBatch {
+  struct FlightStateBatch {
+    // 主机 steady_clock 收包时间，与飞控 sample_timestamp_ns 不共用时间基准。
     std::int64_t received_at_ns;
     std::vector<RxPacket> packets;
   };
 
-  enum class ReceiveMode { imu, raw };
-  // 协议版本默认 v2；旧飞控固件可显式传入 ProtocolVersion::v1。
-  Serial(const std::string &device, int baud = 115200, ReceiveMode mode = ReceiveMode::imu,
-    ProtocolVersion version = ProtocolVersion::v2);
+  enum class ReceiveMode { state, raw };
+  Serial(const std::string &device, int baud = 115200, ReceiveMode mode = ReceiveMode::state);
   ~Serial();
   Serial(const Serial &) = delete;
   Serial &operator=(const Serial &) = delete;
 
   // A read returns available bytes, which can span protocol packet boundaries.
   Input read() const;
-  ImuBatch read_imu();
-  ImuBatch read_imu_for(std::chrono::milliseconds timeout);
+  FlightStateBatch read_state();
+  // 非阻塞取一批反馈。暂无数据时返回空，串口故障仍抛出异常。
+  std::optional<FlightStateBatch> try_read_state();
+  FlightStateBatch read_state_for(std::chrono::milliseconds timeout);
   void send(const TxPacket &packet);
 
  private:
@@ -69,9 +52,8 @@ class Serial {
 
   int fd_;
   ReceiveMode mode_;
-  ProtocolVersion version_;
   std::atomic<bool> stopping_{false};
-  tools::ThreadSafeQueue<ImuBatch> pending_batches_{500};
+  tools::ThreadSafeQueue<FlightStateBatch> pending_batches_{500};
   std::mutex send_mutex_;
   std::thread receiver_;
 };

@@ -1,9 +1,9 @@
 #pragma once
-// Maps the flight controller's IMU sample clock to the host monotonic clock.
-// The v2 serial protocol carries a 64-bit sample timestamp, but it may be the
+// Maps the flight controller's state sample clock to the host monotonic clock.
+// The serial protocol carries a 64-bit sample timestamp, but it may be the
 // MCU boot clock rather than Linux CLOCK_MONOTONIC. We estimate the offset from
 // the host receipt time of each batch and use a median over recent batches so a
-// single scheduling glitch cannot move the IMU timeline.
+// single scheduling glitch cannot move the state timeline.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

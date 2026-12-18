@@ -36,7 +36,7 @@ int run_diagnostics(int argc, char **argv, const std::string &mode)
       using Action = mission::Mission::Action;
 
       // Simulate a successful response to each action on the next state update.
-      // Keep this branch independent of the camera, VIO and flight-controller I/O.
+      // Keep this branch independent of the camera and flight-controller I/O.
       for (int step = 0; step < 16; ++step) {
         const auto action = machine.update(feedback);
         feedback = {};
@@ -50,7 +50,7 @@ int run_diagnostics(int argc, char **argv, const std::string &mode)
             feedback.at_observation_point = true;
             break;
           case Action::ObserveMarker:
-            std::cout << "Takeoff: observe wall marker and align the VIO frame\n";
+            std::cout << "Takeoff: observe wall marker and align the local frame\n";
             feedback.at_observation_point = true;
             feedback.hangar_frame_aligned = true;
             break;
@@ -116,9 +116,9 @@ int run_diagnostics(int argc, char **argv, const std::string &mode)
   }
 
 #ifdef RM_DRONE_LINUX_UART
-  if (mode == "--serial" || mode == "--imu") {
+  if (mode == "--serial" || mode == "--state") {
     if (argc != 3 && argc != 4) {
-      std::cerr << "Usage: drone (--serial | --imu) MAIN_YAML | DEVICE BAUD\n";
+      std::cerr << "Usage: drone (--serial | --state) MAIN_YAML | DEVICE BAUD\n";
       return 1;
     }
     try {
@@ -126,24 +126,21 @@ int run_diagnostics(int argc, char **argv, const std::string &mode)
         ? rm_drone::configSection(tools::load(argv[2]), "serial") : YAML::Node{};
       const auto device = argc == 3 ? tools::read<std::string>(config, "device") : std::string(argv[2]);
       const int baud = argc == 3 ? tools::read<int>(config, "baud") : std::stoi(argv[3]);
-      const auto version = argc == 3
-        ? io::protocol_version_from_int(rm_drone::get(config, "protocol_version", 2))
-        : io::ProtocolVersion::v2;
-      io::Serial uart(device, baud, mode == "--imu"
-        ? io::Serial::ReceiveMode::imu : io::Serial::ReceiveMode::raw, version);
-      if (mode == "--imu") {
-        std::cout << "receive_time_ns,gx_rad_s,gy_rad_s,gz_rad_s,ax_m_s2,ay_m_s2,az_m_s2,"
-                     "qw,qx,qy,qz,status_flags\n";
+      io::Serial uart(device, baud, mode == "--state"
+        ? io::Serial::ReceiveMode::state : io::Serial::ReceiveMode::raw);
+      if (mode == "--state") {
+        std::cout << "receive_time_ns,sample_timestamp_ns,vx_ned,vy_ned,vz_ned,z_ned,"
+                     "qw,qx,qy,qz,px4_flags\n";
       }
       while (true) {
-        if (mode == "--imu") {
-          const auto batch = uart.read_imu();
+        if (mode == "--state") {
+          const auto batch = uart.read_state();
           for (const auto &packet : batch.packets) {
-            std::cout << batch.received_at_ns;
-            for (float value : packet.angular_velocity_rad_s) std::cout << ',' << value;
-            for (float value : packet.specific_force_m_s2) std::cout << ',' << value;
-            for (float value : packet.world_from_body_wxyz) std::cout << ',' << value;
-            std::cout << ',' << static_cast<unsigned>(packet.status_flags) << '\n';
+            std::cout << batch.received_at_ns << ',' << packet.sample_timestamp_ns;
+            for (float value : packet.velocity_ned_m_s) std::cout << ',' << value;
+            std::cout << ',' << packet.position_z_ned_m;
+            for (float value : packet.ned_from_body_wxyz) std::cout << ',' << value;
+            std::cout << ',' << static_cast<unsigned>(packet.px4_flags) << '\n';
           }
           continue;
         }

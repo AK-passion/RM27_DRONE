@@ -87,7 +87,7 @@ int main(int argc, char **argv)
       if (seconds >= 1) {
         std::cout << "FPS=" << count / seconds << " marker_id=" << id << " valid=" << valid
                   << " processing_ms=" << ms;
-        if (valid) std::cout << " body xyz (m)=" << body_from_marker.translation().transpose()
+        if (valid) std::cout << " body FRD xyz (m)=" << body_from_marker.translation().transpose()
           << " reprojection_px=" << observation->reprojection_error;
         std::cout << std::endl;
         last_report = now;

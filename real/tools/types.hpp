@@ -23,9 +23,9 @@ namespace rm_drone
 using Vec3 = Eigen::Vector3d;
 using Quat = Eigen::Quaterniond;
 
-// Coordinate conventions copied from the ROS implementation:
+// Coordinate conventions:
 //   map  : ENU world frame, origin at field centre, +x towards blue
-//   body : FLU body frame
+//   body : FRD body frame (forward, right, down)
 //   camera: optical frame (right, down, forward), OpenCV convention.
 // Odometry twist is expressed in the body frame, matching nav_msgs/Odometry.
 
@@ -45,12 +45,10 @@ struct EstimatorStatus
 {
   double stamp_s{-1.0};
   bool initialized{false};
-  bool vio_ok{false};
   bool tof_ok{false};
-  // ground_truth / disabled / waiting / degraded / healthy / imu_gap
+  // ground_truth / disabled / waiting / degraded / healthy
   std::string source{"waiting"};
   float position_std{0.0f};
-  float vio_age{0.0f};
 };
 
 struct TrajectorySetpoint
@@ -107,7 +105,7 @@ struct ArmorDetectionArray
 };
 
 // Landing feedback relative to the body origin, as produced by the down-looking
-// RGB-D detector. `error_body` is (pad - body) for x/y and (body.z - pad.z) for z.
+// RGB-D detector. `error_body` is pad minus body, expressed in FRD (positive z points down).
 struct LandingMeasurement
 {
   double stamp_s{-1.0};
@@ -207,13 +205,6 @@ struct ContactGoal
   bool valid{false};
   Vec3 center{Vec3::Zero()};
   Vec3 axis{Vec3::UnitX()};
-};
-
-struct ImuReading
-{
-  double stamp_s{-1.0};
-  Vec3 angular_velocity{Vec3::Zero()};
-  Vec3 specific_force{Vec3::Zero()};
 };
 
 struct RangeReading

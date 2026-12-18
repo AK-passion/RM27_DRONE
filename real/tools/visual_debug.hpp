@@ -7,7 +7,7 @@
 
 namespace tools {
 
-// 标定外参必须明确表示相机光学系到 FLU 机体系的变换。
+// 标定外参必须明确表示相机光学系到 FRD 机体系的变换。
 inline Telemetry::SceneBox scene_box(const Eigen::Isometry3d &pose,
   const Eigen::Vector3d &size, std::array<double, 4> color, bool axes = true)
 {

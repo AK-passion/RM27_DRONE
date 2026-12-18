@@ -2,16 +2,12 @@
 // Minimal terminal strike controller for the M1 milestone:
 //   hover -> track -> approach standoff -> terminal along armor normal -> egress.
 //
-// Target and vehicle positions are in the VIO local frame. The serial command
-// is velocity + absolute heading in the flight controller's world frame; a
-// one-time VIO-local -> FC-world rotation is estimated from the first valid
-// VIO pose and FC attitude. No takeoff/land requests are issued.
+// Offline output uses 3D velocity. Do not send vz as an absolute NED z target.
 #include <string>
 
 #include <Eigen/Geometry>
 #include <yaml-cpp/yaml.h>
 
-#include "io/serial/serial.hpp"
 #include "tasks/strike/target_tracker.hpp"
 
 namespace strike
@@ -29,7 +25,6 @@ struct StrikeConfig
   double lateral_gain{1.5};
   double max_terminal_speed_m_s{0.9};
   double impact_distance_m{0.10};
-  double impact_accel_threshold_m_s2{3.0};
   double impact_timeout_s{2.5};
   double egress_distance_m{0.5};
   double egress_speed_m_s{0.4};
@@ -44,16 +39,18 @@ struct StrikeInput
   Eigen::Isometry3d local_from_body{Eigen::Isometry3d::Identity()};
   Eigen::Vector3d velocity_local{Eigen::Vector3d::Zero()};
   TargetState target;
-  bool vio_ok{false};
+  bool pose_valid{false};
   bool fc_attitude_valid{false};
   Eigen::Quaterniond world_from_body{Eigen::Quaterniond::Identity()};
-  Eigen::Vector3d specific_force{Eigen::Vector3d::Zero()};
   double now_s{0.0};
 };
 
 struct StrikeOutput
 {
-  io::TxPacket command{};
+  struct Command {
+    float vx{}, vy{}, vz{}, yaw_rad{};
+    bool valid{false};
+  } command;
   State state{State::Track};
   std::string reason;
 };

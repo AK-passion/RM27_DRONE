@@ -75,13 +75,6 @@ cv::Mat readCalibrationMatrix(const YAML::Node & node, int flat_rows)
   return cv::Mat(rows, cols, CV_64F, data.data()).clone();
 }
 
-bool CameraCalibration::bodyFromImu(Eigen::Isometry3d & out) const
-{
-  if (!has_body_from_camera || !has_imu_from_camera) {return false;}
-  out = body_from_camera * imu_from_camera.inverse();
-  return out.matrix().allFinite();
-}
-
 bool loadCameraCalibration(const std::string & path, CameraCalibration & calibration, std::string * error)
 {
   const auto fail = [&](const std::string & message) {
@@ -120,7 +113,6 @@ bool loadCameraCalibration(const std::string & path, CameraCalibration & calibra
     if (!calibration.has_body_from_camera) {
       return fail("T_body_from_camera must be a finite rigid 4x4 transform");
     }
-    calibration.has_imu_from_camera = readTransform(storage, "T_imu_from_camera", calibration.imu_from_camera);
     return true;
   } catch (const std::exception & error) {
     return fail(error.what());

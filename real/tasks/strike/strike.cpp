@@ -36,7 +36,6 @@ bool loadStrikeConfig(const YAML::Node & root, StrikeConfig & config)
   config.lateral_gain = rm_drone::get(node, "lateral_gain", config.lateral_gain);
   config.max_terminal_speed_m_s = rm_drone::get(node, "max_terminal_speed_m_s", config.max_terminal_speed_m_s);
   config.impact_distance_m = rm_drone::get(node, "impact_distance_m", config.impact_distance_m);
-  config.impact_accel_threshold_m_s2 = rm_drone::get(node, "impact_accel_threshold_m_s2", config.impact_accel_threshold_m_s2);
   config.impact_timeout_s = rm_drone::get(node, "impact_timeout_s", config.impact_timeout_s);
   config.egress_distance_m = rm_drone::get(node, "egress_distance_m", config.egress_distance_m);
   config.egress_speed_m_s = rm_drone::get(node, "egress_speed_m_s", config.egress_speed_m_s);
@@ -47,7 +46,7 @@ bool loadStrikeConfig(const YAML::Node & root, StrikeConfig & config)
     positive(config.approach_speed_m_s) && positive(config.approach_tolerance_m) &&
     positive(config.terminal_speed_m_s) && positive(config.lateral_gain) &&
     positive(config.max_terminal_speed_m_s) && positive(config.impact_distance_m) &&
-    positive(config.impact_accel_threshold_m_s2) && positive(config.impact_timeout_s) &&
+    positive(config.impact_timeout_s) &&
     positive(config.egress_distance_m) && positive(config.egress_speed_m_s) &&
     positive(config.egress_timeout_s) && positive(config.target_timeout_s) &&
     config.max_terminal_speed_m_s >= config.terminal_speed_m_s;
@@ -96,20 +95,19 @@ StrikeOutput StrikeController::update(const StrikeInput & input)
         yaw = rm_drone::yawOf(input.world_from_body.normalized());
       }
       output.command.yaw_rad = static_cast<float>(rm_drone::wrapPi(yaw));
-      output.command.request_flags = aligned_ ?
-        static_cast<std::uint8_t>(io::kVelocityValid | io::kYawValid) : 0u;
+      output.command.valid = aligned_;
       output.state = state_;
       output.reason = reason;
       return output;
     };
 
   if (!started_) {return zero("strike not started");}
-  if (!input.vio_ok) {
+  if (!input.pose_valid) {
     state_ = State::Abort;
-    return zero("VIO unavailable");
+    return zero("local pose unavailable");
   }
 
-  // One-time frame alignment: VIO local <- body and FC world <- body are both
+  // One-time frame alignment: local <- body and FC world <- body are both
   // gravity-aligned; only yaw and translation differ. We only need the yaw.
   if (!aligned_) {
     if (!input.fc_attitude_valid) {return zero("waiting for FC attitude");}
@@ -118,7 +116,7 @@ StrikeOutput StrikeController::update(const StrikeInput & input)
     const Eigen::Matrix3d world_from_local = world_from_body * local_from_body.transpose();
     if (!world_from_local.allFinite() || !orthonormal(world_from_local)) {
       state_ = State::Abort;
-      return zero("invalid VIO/FC frame alignment");
+      return zero("invalid local/FC frame alignment");
     }
     world_from_local_ = world_from_local;
     yaw_offset_ = std::atan2(world_from_local_(1, 0), world_from_local_(0, 0));
@@ -153,7 +151,7 @@ StrikeOutput StrikeController::update(const StrikeInput & input)
       output.command.vy = static_cast<float>(velocity_world.y());
       output.command.vz = static_cast<float>(velocity_world.z());
       output.command.yaw_rad = static_cast<float>(rm_drone::wrapPi(yaw_world));
-      output.command.request_flags = io::kVelocityValid | io::kYawValid;
+      output.command.valid = true;
       output.state = state_;
       output.reason = reason;
       return output;
@@ -186,12 +184,8 @@ StrikeOutput StrikeController::update(const StrikeInput & input)
         Eigen::Vector3d velocity = -target_normal * config_.terminal_speed_m_s +
           config_.lateral_gain * lateral;
         velocity = clampNorm(velocity, config_.max_terminal_speed_m_s);
-        const double accel_deviation = std::abs(input.specific_force.norm() - 9.81);
-        const bool imu_impact = input.specific_force.allFinite() &&
-          input.specific_force.norm() > 5.0 &&
-          accel_deviation > config_.impact_accel_threshold_m_s2 && outward < 0.6;
         const bool distance_impact = outward <= config_.impact_distance_m;
-        if (distance_impact || imu_impact) {
+        if (distance_impact) {
           egress_start_ = position;
           egress_normal_ = target_normal;
           egress_started_s_ = input.now_s;

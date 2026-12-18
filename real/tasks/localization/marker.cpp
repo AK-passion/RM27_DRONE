@@ -12,7 +12,8 @@ namespace landing {
 
 std::optional<MarkerObservation> detect_marker(
   const cv::Mat &image, const cv::Mat &intrinsics, const cv::Mat &distortion,
-  int dictionary, int marker_id, float side_m)
+  int dictionary, int marker_id, float side_m,
+  cv::SolvePnPMethod method)
 {
   const auto markers = cv::aruco::getPredefinedDictionary(dictionary);
   std::vector<std::vector<cv::Point2f>> corners;
@@ -37,7 +38,7 @@ std::optional<MarkerObservation> detect_marker(
     {-half, half, 0}, {half, half, 0}, {half, -half, 0}, {-half, -half, 0}};
   MarkerObservation observation;
   if (!cv::solvePnP(square, corners[found - ids.begin()], intrinsics, distortion,
-      observation.r_vec, observation.t_vec, false, cv::SOLVEPNP_IPPE_SQUARE) ||
+      observation.r_vec, observation.t_vec, false, method) ||
       !cv::checkRange(cv::Mat(observation.r_vec)) ||
       !cv::checkRange(cv::Mat(observation.t_vec)) || observation.t_vec[2] <= 0) {
     return std::nullopt;

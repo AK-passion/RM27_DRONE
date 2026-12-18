@@ -2,8 +2,8 @@
 // Fixed-target tracker for the first strike milestone.
 //
 // The armor detector returns a camera-frame PnP pose. This tracker converts
-// every detection into the VIO local frame using the calibrated body<-camera
-// transform and the VIO local<-body pose at image time, then keeps a short,
+// every detection into the local frame using the calibrated body<-camera
+// transform and the local<-body pose at image time, then keeps a short,
 // multi-frame target state. The strike controller consumes only this state.
 #include <Eigen/Geometry>
 #include <yaml-cpp/yaml.h>
@@ -32,7 +32,7 @@ bool loadTargetConfig(const YAML::Node & root, TargetConfig & config);
 struct TargetState
 {
   bool valid{false};
-  rm_drone::Vec3 position{rm_drone::Vec3::Zero()};  // VIO local frame
+  rm_drone::Vec3 position{rm_drone::Vec3::Zero()};  // local frame
   rm_drone::Vec3 normal{rm_drone::Vec3::UnitX()};   // outward armor normal, local frame
   double stamp_s{-1.0};                             // image timestamp
   int frames{0};
@@ -45,7 +45,7 @@ class TargetTracker
 public:
   TargetTracker(const TargetConfig & config, const rm_drone::CameraCalibration & calibration);
 
-  // `local_from_body` is the VIO local<-body pose at image time. `now_s` is
+  // `local_from_body` is the local<-body pose at image time. `now_s` is
   // the host monotonic time used for diagnostics; the state timestamp remains
   // the image timestamp.
   void update(const rm_drone::ArmorDetectionArray & detections,

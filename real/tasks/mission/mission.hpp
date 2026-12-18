@@ -26,7 +26,7 @@ struct Feedback {
   bool at_takeoff_height{};
   // 已到出库观察点，返航也回到该点。
   bool at_observation_point{};
-  // 墙码观测有效，且已完成 VIO 到机库系的对齐。
+  // 墙码观测有效，且已完成 局部坐标系到机库系的对齐。
   bool hangar_frame_aligned{};
   // 任务位置和静止条件已满足。
   bool at_task_point_and_stopped{};
