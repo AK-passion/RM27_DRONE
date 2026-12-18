@@ -28,6 +28,7 @@
 #include <fstream>
 #include <mutex>
 #include <thread>
+#include <unistd.h>
 #endif
 #endif
 
@@ -165,6 +166,11 @@ fg::RawChannel system_channel()
   constexpr std::string_view schema_text = R"({
     "type":"object",
     "properties":{
+      "整机 CPU（%）":{"type":"number"},
+      "本程序 CPU 占整机（%）":{"type":"number"},
+      "整机内存（%）":{"type":"number"},
+      "本程序内存占整机（%）":{"type":"number"},
+      "交换空间（%）":{"type":"number"},
       "cpu_usage":{"type":"number"},
       "process_cpu_usage":{"type":"number"},
       "memory_usage":{"type":"number"},
@@ -206,6 +212,7 @@ class SystemMonitor {
   {
     try {
       const auto temperature_path = cpu_temperature_path();
+      const long ticks_per_second = ::sysconf(_SC_CLK_TCK);
       auto prev_cpu = cpu_ticks();
       auto prev_process = process_cpu_seconds();
       auto prev_time = Clock::now();
@@ -231,7 +238,14 @@ class SystemMonitor {
             cpu->idle >= prev_cpu->idle) {
           const auto total = cpu->total - prev_cpu->total;
           const auto idle = cpu->idle - prev_cpu->idle;
-          if (idle <= total) add("cpu_usage", 100.0 * (total - idle) / total);
+          if (idle <= total) {
+            const double usage = 100.0 * (total - idle) / total;
+            add("整机 CPU（%）", usage);
+            add("cpu_usage", usage);
+          }
+          // /proc/stat 的总 tick 覆盖所有核心，原 process_cpu_usage 仍按单核计。
+          if (process && prev_process && ticks_per_second > 0)
+            add("本程序 CPU 占整机（%）", 100.0 * (*process - *prev_process) * ticks_per_second / total);
         }
         if (process && prev_process && elapsed > 0)
           add("process_cpu_usage", 100.0 * (*process - *prev_process) / elapsed);
@@ -247,15 +261,22 @@ class SystemMonitor {
           else if (auto v = read_kib(line, "SwapTotal:")) swap_total = v;
           else if (auto v = read_kib(line, "SwapFree:")) swap_free = v;
         }
-        if (total && available && *total > 0 && *available <= *total)
-          add("memory_usage", 100.0 * (1.0 - *available / *total));
+        if (total && available && *total > 0 && *available <= *total) {
+          const double usage = 100.0 * (1.0 - *available / *total);
+          add("整机内存（%）", usage);
+          add("memory_usage", usage);
+        }
         if (available) add("memory_available_mb", *available / 1024.0);
-        if (swap_total && swap_free && *swap_free <= *swap_total)
-          add("swap_usage_mb", (*swap_total - *swap_free) / 1024.0);
+        if (swap_total && swap_free && *swap_free <= *swap_total) {
+          const double used = *swap_total - *swap_free;
+          if (*swap_total > 0) add("交换空间（%）", 100.0 * used / *swap_total);
+          add("swap_usage_mb", used / 1024.0);
+        }
 
         std::ifstream status("/proc/self/status");
         for (std::string line; std::getline(status, line);) {
           if (auto rss = read_kib(line, "VmRSS:")) {
+            if (total && *total > 0) add("本程序内存占整机（%）", 100.0 * *rss / *total);
             add("process_memory_mb", *rss / 1024.0);
             break;
           }
