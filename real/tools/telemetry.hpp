@@ -22,6 +22,7 @@ class Telemetry {
     std::array<double, 3> position_m;
     std::array<double, 3> velocity_m_s;
     std::array<double, 4> orientation_wxyz;
+    bool has_velocity = true;  // 单帧视觉位姿没有速度观测。
   };
 
   explicit Telemetry(bool enabled, std::string mode, bool show_pose = false);

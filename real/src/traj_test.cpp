@@ -7,6 +7,7 @@
 #include "tools/thread_safe_queue.hpp"
 #include "tools/visual_debug.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -32,6 +33,34 @@ struct Observation
   // 码系随实物旋转。frd_from_marker 将码系中的点变换到机体系（前、右、下）。
   std::optional<Eigen::Isometry3d> frd_from_marker;
 };
+
+// 复用跟踪已经验收的位姿。坐标轴从码中心出发，红 X、绿 Y、蓝 Z。
+void publishMarker(tools::Telemetry &telemetry, cv::Mat &image, const CameraCalibration &cal,
+                   const std::optional<landing::MarkerObservation> &obs,
+                   const Observation &result, int id, float side)
+{
+  auto scene = tools::body_scene(cal);
+  std::optional<tools::Telemetry::Pose> pose;
+  if (obs) {
+    const bool valid = result.frd_from_marker.has_value();
+    const cv::Scalar color = valid ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 255, 255);
+    tools::draw_corners(image, obs->corners, color);
+    cv::putText(image, "ID " + std::to_string(id), obs->corners.front(),
+      cv::FONT_HERSHEY_SIMPLEX, 0.6, color, 2);
+    if (valid) {
+      cv::drawFrameAxes(image, cal.intrinsics, cal.distortion, obs->r_vec, obs->t_vec, side / 2);
+      const auto marker = tools::scene_box(*result.frd_from_marker, {side, side, 0.002}, {0.9,0.9,0.9,1});
+      scene.push_back(marker);
+      const auto time = std::chrono::duration<double>(result.captured.time_since_epoch()).count();
+      pose = tools::Telemetry::Pose{time, marker.position_m, {}, marker.orientation_wxyz, false};
+      const auto &p = marker.position_m;
+      cv::putText(image, cv::format("FRD (m) %.2f  %.2f  %.2f", p[0], p[1], p[2]),
+        {8, 24}, cv::FONT_HERSHEY_SIMPLEX, 0.6, color, 2);
+    }
+  }
+  telemetry.publish(image, {{"target_id", double(id)}, {"detected", obs ? 1.0 : 0.0}}, pose, true);
+  telemetry.publish_scene(scene);
+}
 
 struct Feedback
 {
@@ -111,6 +140,7 @@ try {
   const bool calibrated = get(test, "intrinsics_calibrated", false);
   std::cerr << (calibrated ? "UART: automatic tracking enabled\n" : "UART: Alive only\n");
 #endif
+  tools::Telemetry telemetry(get(test, "preview", get(config, "debug", false)), "traj_test");
   std::signal(SIGINT, interrupt);
   std::signal(SIGTERM, interrupt);
 
@@ -119,8 +149,9 @@ try {
   std::atomic<bool> stop{false};
   std::thread vision_thread([&] {
     try {
+      auto next_preview = Clock::now();
       while (!stop) {
-        const auto frame = camera.try_read_frame();
+        auto frame = camera.try_read_frame();
         if (!frame) {std::this_thread::sleep_for(2ms); continue;}
         const auto obs = landing::detect_marker(frame->image, cal.intrinsics, cal.distortion,
           dictionary, id, side, cv::SOLVEPNP_ITERATIVE);
@@ -133,7 +164,12 @@ try {
           if (pose.linear().col(2).dot(pose.translation()) < 0)
             result.frd_from_marker = cal.body_from_camera * pose;
         }
-        observations.push(std::move(result));
+        // 先交给规划线程，再按目标 20 FPS 绘制，丢码时也刷新场景。
+        observations.push(result);
+        if (telemetry.enabled() && Clock::now() >= next_preview) {
+          next_preview = std::max(next_preview + 50ms, Clock::now());
+          publishMarker(telemetry, frame->image, cal, obs, result, id, side);
+        }
       }
     } catch (...) {observations.close(std::current_exception());}
   });

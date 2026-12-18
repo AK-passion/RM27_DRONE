@@ -411,7 +411,8 @@ struct Telemetry::Impl {
     last = now;
 
     const bool valid = pose && std::isfinite(pose->time_s) &&
-      finite(pose->position_m) && finite(pose->velocity_m_s) && finite(pose->orientation_wxyz);
+      finite(pose->position_m) && finite(pose->orientation_wxyz) &&
+      (!pose->has_velocity || finite(pose->velocity_m_s));
     // 保留最多 1000 个降采样位置点，防止长时间运行积压内存。
     if (valid && trajectory) {
       const auto &p = pose->position_m;
@@ -443,8 +444,10 @@ struct Telemetry::Impl {
       if (valid) {
         out << ",\"sensor_time_s\":" << pose->time_s << ",\"position_m\":";
         xyz(out, pose->position_m);
-        out << ",\"velocity_m_s\":";
-        xyz(out, pose->velocity_m_s);
+        if (pose->has_velocity) {
+          out << ",\"velocity_m_s\":";
+          xyz(out, pose->velocity_m_s);
+        }
         const auto &q = pose->orientation_wxyz;
         out << ",\"orientation_wxyz\":{\"w\":" << q[0] << ",\"x\":" << q[1]
             << ",\"y\":" << q[2] << ",\"z\":" << q[3] << '}';

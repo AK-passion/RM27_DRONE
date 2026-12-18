@@ -7,6 +7,7 @@ serial:
 
 # ArUco 跟随测试，外参统一使用 camera.T_body_from_camera。
 traj_test:
+  preview: true                         # 单独开启 Foxglove 码位姿预览，不改变串口控制许可
   standoff_m: 0.30                       # 机体原点沿码面外法线的距离
   intrinsics_calibrated: false           # 录入实测内参和畸变后再启用控制
 
