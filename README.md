@@ -96,6 +96,8 @@ cd real/build
 
 ## 局域网调试（Foxglove）
 
+`traj_test` 的 3D 固定和显示参考系均选 `enu`（东、北、上），原点跟随机体。白板为码，绿点为期望位置，青线为规划轨迹。丢码或图像超过 200 ms 时以灰色无坐标轴模型提示过期，距最后有效帧超过 500 ms 后移除。无有效飞控姿态时清空场景。图像和 `/metrics` 保留 FRD，规划和串口仍用 NED。
+
 使用官方 C++ SDK，不需要 ROS 或 Python 网页服务。香橙派 ARM64 下载并解压 SDK：
 
 ```bash
@@ -122,7 +124,7 @@ cmake --build real/build --target traj_test camera_test serial_test armor_test a
 | Image | `/camera/image` |
 | Raw Messages / Plot | `/metrics`（数值、定位有效性、位置和速度） |
 | Raw Messages / Plot | `/system`（CPU、内存、温度、JPEG 编码耗时与图像带宽） |
-| 3D | `/vision/scene`（`traj_test` 选 `ned`，其他视觉测试选 `body`） |
+| 3D | `/vision/scene`（`traj_test` 选 `enu`，其他视觉测试选 `body`） |
 
 系统监控每秒独立采样一次；系统 CPU 为全部核心的总占用比例（0–100%），进程 CPU 以单核 100% 为基准（可超过 100%）。内存使用 MiB，温度单位为 ℃。图像带宽仅统计 JPEG 有效载荷，不包含网络协议开销；无法读取的指标不发送。
 

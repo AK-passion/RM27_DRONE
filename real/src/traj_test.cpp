@@ -117,38 +117,66 @@ MotionState makeGoal(const Eigen::Isometry3d &pose, const Feedback &feedback, do
 struct SceneSnapshot
 {
   std::optional<Eigen::Quaterniond> attitude;
-  std::optional<Eigen::Isometry3d> marker_frd;
   std::optional<Trajectory> plan;
 };
 
-void publishNed(tools::Telemetry &telemetry, const CameraCalibration &cal,
-                const SceneSnapshot &state, double side, double standoff)
+// 只在视觉线程维护显示缓存，不将过期位姿传回规划线程。
+struct ScenePreview
 {
-  // 原点跟随机体，轴向固定为北、东、下。没有有效飞控姿态时清空场景。
-  if (!state.attitude) {
-    telemetry.publish_scene({}, "ned");
-    return;
-  }
-  const Eigen::Isometry3d ned_from_body(*state.attitude);
-  auto scene = tools::body_scene(cal, ned_from_body);
-  tools::Telemetry::ScenePath path;
-  if (state.marker_frd) {
-    const Eigen::Isometry3d marker = ned_from_body * *state.marker_frd;
-    scene.push_back(tools::scene_box(marker, {side, side, 0.002}, {0.9, 0.9, 0.9, 1}));
-    // 绿色方块是当前观测的期望机体原点，沿码系 +Z 偏移。
-    auto goal = marker;
-    goal.translate(Eigen::Vector3d(0, 0, standoff));
-    scene.push_back(tools::scene_box(goal, {0.035, 0.035, 0.035}, {0, 1, 0.3, 1}, false));
-  }
-  // 青线是最近一次规划的完整参考轨迹，原点为该次规划起点，不表示实飞历史。
-  if (state.plan) {
-    for (int i = 0; i <= 40; ++i) {
-      const auto p = state.plan->sample(state.plan->duration() * i / 40.0).position;
-      path.push_back({p.x(), p.y(), p.z()});
+  Clock::time_point next{}, last_seen{};
+  std::optional<Eigen::Isometry3d> marker;
+  bool detected = false;
+  std::optional<Eigen::Isometry3d> pending_frd;
+
+  void publish(tools::Telemetry &telemetry, const CameraCalibration &cal,
+               const SceneSnapshot &state, double side, double standoff)
+  {
+    const auto now = Clock::now();
+    next = std::max(next + 66667us, now);
+    if (!state.attitude) {
+      marker.reset();
+      pending_frd.reset();
+      telemetry.publish_scene({}, "enu");
+      return;
     }
+
+    // 仅转换显示的世界坐标轴：东、北、上 = 东、北、负下。机体轴保持 FRD。
+    Eigen::Isometry3d enu_from_ned = Eigen::Isometry3d::Identity();
+    enu_from_ned.linear() << 0, 1, 0, 1, 0, 0, 0, 0, -1;
+    const Eigen::Isometry3d enu_from_body = enu_from_ned * *state.attitude;
+    // 只在新观测到达后转换一次，丢码后不让旧模型随飞机转动。
+    if (pending_frd) {
+      marker = enu_from_body * *pending_frd;
+      pending_frd.reset();
+    }
+    auto scene = tools::body_scene(cal, enu_from_body);
+    const bool fresh = marker && detected && now - last_seen <= 200ms;
+    if (marker && now - last_seen <= 500ms) {
+      auto box = tools::scene_box(*marker, {side, side, 0.002}, {0.95, 0.95, 0.95, 1});
+      if (!fresh) {
+        box.color_rgba = {0.5, 0.5, 0.5, 0.6};
+        box.axes = false;
+      }
+      scene.push_back(box);
+      if (fresh) {
+        auto goal = *marker;
+        goal.translate(Eigen::Vector3d(0, 0, standoff));
+        scene.push_back(tools::scene_box(goal, {0.035, 0.035, 0.035}, {0, 1, 0.3, 1}, false));
+      }
+    }
+    // 只画仍有效的计划。轨迹已经是 NED 位移，不再乘一次机体姿态。
+    tools::Telemetry::ScenePath path;
+    if (fresh && state.plan) {
+      path.reserve(41);
+      for (int i = 0; i <= 40; ++i) {
+        const auto p = state.plan->sample(state.plan->duration() * i / 40.0).position;
+        const Eigen::Vector3d point = enu_from_ned * p;
+        path.push_back({point.x(), point.y(), point.z()});
+      }
+    }
+    telemetry.publish_scene(scene, "enu", path);
   }
-  telemetry.publish_scene(scene, "ned", path);
-}
+};
 }  // namespace
 
 int main(int argc, char **argv)
@@ -200,16 +228,15 @@ try {
   tools::ThreadSafeQueue<Observation> observations(8);
   const bool show_scene = telemetry.enabled();
   tools::ThreadSafeQueue<SceneSnapshot> scenes(1);
-  auto next_scene = Clock::now();
   std::atomic<bool> stop{false};
   std::thread vision_thread([&] {
     try {
+      ScenePreview scene;
       auto next_preview = Clock::now();
       while (!stop) {
-        if (show_scene && Clock::now() >= next_scene) {
+        if (show_scene && Clock::now() >= scene.next) {
           if (auto state = scenes.pop_for(0ms)) {
-            publishNed(telemetry, cal, *state, side, standoff);
-            next_scene = Clock::now() + 250ms;
+            scene.publish(telemetry, cal, *state, side, standoff);
           }
         }
         auto frame = camera.try_read_frame();
@@ -229,6 +256,14 @@ try {
         }
         // 先交给规划线程，再按目标 20 FPS 绘制，丢码时也刷新场景。
         observations.push(result);
+        // 显示按视觉观测更新，不受规划的时间对齐门限或求解结果影响。
+        if (show_scene) {
+          scene.detected = result.frd_from_marker.has_value();
+          if (scene.detected) {
+            scene.pending_frd = result.frd_from_marker;
+            scene.last_seen = result.captured;
+          }
+        }
         if (telemetry.enabled() && Clock::now() >= next_preview) {
           next_preview = std::max(next_preview + 50ms, Clock::now());
           publishMarker(telemetry, frame->image, cal, obs, result, id, side);
@@ -314,7 +349,6 @@ try {
         SceneSnapshot state;
         if (feedback.stamp && now - received <= 100ms) {
           state.attitude = feedback.ned_from_frd;
-          if (!invalid) state.marker_frd = target.frd_from_marker;
           state.plan = trajectory;
         }
         scenes.push(std::move(state));

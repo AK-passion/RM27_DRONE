@@ -324,6 +324,7 @@ struct Telemetry::Impl {
   std::optional<msg::SceneUpdateChannel> trajectory;
   std::optional<msg::SceneUpdateChannel> visual_scene;
   Clock::time_point last_scene{};
+  bool scene_paced_by_caller = false;
   std::deque<msg::Point3> points;
   Clock::time_point last{}, last_image{};
 #ifdef __linux__
@@ -331,7 +332,7 @@ struct Telemetry::Impl {
 #endif
 
   Impl(const std::string &mode, bool show_pose)
-    : server(start_server(mode))
+    : server(start_server(mode)), scene_paced_by_caller(mode == "traj_test")
   {
     if (show_pose) {
       transform.emplace(checked(msg::FrameTransformChannel::create("/local/transform")));
@@ -352,7 +353,7 @@ struct Telemetry::Impl {
     if (!visual_scene)
       visual_scene.emplace(checked(msg::SceneUpdateChannel::create("/vision/scene")));
     const auto now = Clock::now();
-    if (now - last_scene < std::chrono::milliseconds(250) ||
+    if ((!scene_paced_by_caller && now - last_scene < std::chrono::milliseconds(250)) ||
         server.clientCount() == 0 || !visual_scene->hasSinks()) return;
     last_scene = now;
     const auto ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
