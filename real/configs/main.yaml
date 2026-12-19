@@ -130,7 +130,7 @@ vision:
   yolo_threads: 2
   landing_dictionary_id: 0      # cv::aruco::DICT_4X4_50
   landing_marker_id: 0
-  landing_marker_side_m: 0.12
+  landing_marker_side_m: 0.10  # ArUco 黑色外框边长，单位 m，不含白边
   landing_marker_offset_m: [0.0, 0.0, 0.0]
   landing_min_distance: 0.12
   landing_max_distance: 4.0
