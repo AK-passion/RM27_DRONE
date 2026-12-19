@@ -77,7 +77,7 @@ timeout 30s ./real/build/camera_test --width=640 --height=480
 
 ## 相机内参标定
 
-采集与离线标定共用 `real/io/calibration.yaml`。棋盘格为 10×7 个方格，配置填写 9 列、6 行内角点。可先采图，标定前将 `board.square_size_mm` 改为打印后单个方格的实测边长（毫米）。
+采集与离线标定共用 `real/configs/calibration.yaml`。棋盘格为 10×7 个方格，配置填写 9 列、6 行内角点。当前单格实测边长为 22 mm。更换标定板或调整显示比例后，请重新测量并更新 `board.square_size_mm`。
 
 在仓库根目录运行以下命令。预览需要下节的 Foxglove SDK。
 

@@ -19,7 +19,7 @@ namespace fs = std::filesystem;
 
 constexpr const char *keys =
   "{help h usage ? |                       | Show help }"
-  "{config-path c  |                      | Calibration YAML (default: io/calibration.yaml) }"
+  "{config-path c  |                      | Calibration YAML (default: configs/calibration.yaml) }"
   "{oriented       | false                 | Input images already have camera.rotation_deg applied }"
   "{@images        |                      | Image directory (default: calibration/images) }";
 
@@ -75,7 +75,7 @@ int main(int argc, char **argv)
   }
   try {
     const auto real = fs::canonical(argv[0]).parent_path().parent_path();
-    if (config_path.empty()) config_path = real / "io/calibration.yaml";
+    if (config_path.empty()) config_path = real / "configs/calibration.yaml";
     if (directory.empty()) directory = real / "calibration/images";
     const auto root = tools::load(config_path.string());
     const auto board = root["board"];
