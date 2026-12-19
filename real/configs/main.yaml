@@ -10,19 +10,18 @@ serial:
 traj_test:
   preview: true                         # 单独开启 Foxglove 码位姿预览，不改变串口控制许可
   standoff_m: 0.30                       # 机体原点沿码面外法线的距离
-  intrinsics_calibrated: false           # 录入实测内参和畸变后再启用控制
 
 # 五次多项式轨迹规划。离线试用初值，实机上限待电控确认。
 # XY 限制水平向量的模长，Z 限制垂直分量的绝对值。
 planning:
-  max_velocity_xy: 2.0       # m/s
-  max_velocity_z: 1.0        # m/s
-  max_acceleration_xy: 2.0   # m/s²
-  max_acceleration_z: 1.0    # m/s²
-  max_jerk_xy: 5.0           # m/s³
-  max_jerk_z: 3.0            # m/s³
-  max_yaw_rate: 1.0          # rad/s，约 57°/s
-  max_yaw_acceleration: 2.0  # rad/s²，约 115°/s²
+  max_velocity_xy: 2.2       # m/s
+  max_velocity_z: 1.1        # m/s
+  max_acceleration_xy: 2.2   # m/s²
+  max_acceleration_z: 1.1    # m/s²
+  max_jerk_xy: 5.5           # m/s³
+  max_jerk_z: 3.3            # m/s³
+  max_yaw_rate: 1.1          # rad/s，约 63°/s
+  max_yaw_acceleration: 2.2  # rad/s²，约 126°/s²
 
 # 机库任务参数。null 由你按场地填写，距离单位是米，角度是度。
 # 机库坐标系固定。水平方向 [x, y] 从出库观察点起算。

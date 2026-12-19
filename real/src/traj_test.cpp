@@ -1,4 +1,5 @@
 // ArUco 跟随：视觉线程更新目标，主循环读取飞控状态、规划和发送。
+#include "tools/log_timestamp.hpp"
 #include "io/camera/camera.hpp"
 #include "io/serial/serial.hpp"
 #include "tasks/localization/marker.hpp"
@@ -28,6 +29,25 @@ constexpr double two_pi = 6.283185307179586;
 volatile std::sig_atomic_t interrupted = 0;
 void interrupt(int) {interrupted = 1;}
 
+// TX 为交给串口的量化前目标，REF 为无串口时仅供检查的轨迹采样值。
+void logCommand(const io::TxPacket &reference, const io::TxPacket *sent)
+{
+  std::ostringstream line;
+  line << tools::log_timestamp() << std::fixed << std::setprecision(4);
+  const auto targets = [&](const io::TxPacket &p) {
+    line << " vx=" << p.vx << " vy=" << p.vy << " m/s z=" << p.z << " m yaw=" << p.yaw << " rad";
+  };
+  if (sent) {
+    line << "[TX] Alive=" << bool(sent->orgpi_flags & io::kAlive)
+         << " Control=" << bool(sent->orgpi_flags & io::kControl);
+    targets(*sent);
+  } else {
+    line << "[REF only]";
+    targets(reference);
+  }
+  std::cout << line.str() + '\n';
+}
+
 struct Observation
 {
   // 图像的主机单调时间戳，沿用相机帧时间，不含后续识别耗时。
@@ -40,10 +60,16 @@ struct Observation
 // 复用跟踪已经验收的位姿。坐标轴从码中心出发，红 X、绿 Y、蓝 Z。
 void publishMarker(tools::Telemetry &telemetry, cv::Mat &image, const CameraCalibration &cal,
                    const std::optional<landing::MarkerObservation> &obs,
-                   const Observation &result, int id, float side)
+                   const Observation &result, int id, float side,
+                   const char *status, double detect_ms)
 {
   std::optional<tools::Telemetry::Pose> pose;
+  const double age_ms = std::chrono::duration<double, std::milli>(Clock::now() - result.captured).count();
+  std::string quality = "side -- px   reproj -- px";
   if (obs) {
+    // 取四条边的平均像素长度，使用原始采集分辨率。
+    quality = cv::format("side %.1f px   reproj %.2f px",
+      cv::arcLength(obs->corners, true) / 4, obs->reprojection_error);
     // 绿色表示位姿通过筛选，黄色表示识别到指定 ID 但位姿未通过筛选。
     const bool valid = result.frd_from_marker.has_value();
     const cv::Scalar color = valid ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 255, 255);
@@ -58,9 +84,17 @@ void publishMarker(tools::Telemetry &telemetry, cv::Mat &image, const CameraCali
       pose = tools::Telemetry::Pose{time, marker.position_m, {}, marker.orientation_wxyz, false};
       const auto &p = marker.position_m;
       cv::putText(image, cv::format("FRD (m) %.2f  %.2f  %.2f", p[0], p[1], p[2]),
-        {8, 24}, cv::FONT_HERSHEY_SIMPLEX, 0.6, color, 2);
+        {8, image.rows - 12}, cv::FONT_HERSHEY_SIMPLEX, 0.6, color, 2);
     }
   }
+  const cv::Scalar text_color = result.frd_from_marker ? cv::Scalar(0,255,0) : cv::Scalar(0,190,255);
+  const auto label = [&](int y, const std::string &text) {
+    cv::putText(image, text, {8, y}, cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar::all(0), 3);
+    cv::putText(image, text, {8, y}, cv::FONT_HERSHEY_SIMPLEX, 0.55, text_color, 1, cv::LINE_AA);
+  };
+  label(22, cv::format("%s   target ID %d", status, id));
+  label(44, quality);
+  label(66, cv::format("detect %.1f ms   age %.1f ms", detect_ms, age_ms));
   // detected 只表示取得检测结果。位姿是否可用看 /metrics 的 pose_valid。
   telemetry.publish(image, {{"target_id", double(id)}, {"detected", obs ? 1.0 : 0.0}}, pose, true);
 }
@@ -120,7 +154,7 @@ struct SceneSnapshot
   std::optional<Trajectory> plan;
 };
 
-// 只在视觉线程维护显示缓存，不将过期位姿传回规划线程。
+// 只在预览线程维护显示缓存，不将过期位姿传回规划线程。
 struct ScenePreview
 {
   Clock::time_point next{}, last_seen{};
@@ -215,58 +249,57 @@ try {
 #ifdef RM_DRONE_LINUX_UART
   const auto uart = config["serial"];
   io::Serial serial(tools::read<std::string>(uart, "device"), tools::read<int>(uart, "baud"));
-  // 此开关只决定串口能否发送运动目标，关闭时仍执行识别、规划和预览。
-  const bool calibrated = get(test, "intrinsics_calibrated", false);
-  std::cerr << (calibrated ? "UART: automatic tracking enabled\n" : "UART: Alive only\n");
+  std::cerr << tools::log_timestamp() << "UART: automatic tracking enabled\n";
 #endif
   tools::Telemetry telemetry(get(test, "preview", get(config, "debug", false)), "traj_test");
   std::signal(SIGINT, interrupt);
   std::signal(SIGTERM, interrupt);
 
   // 相机和串口已有采集线程，单独运行检测，避免 PnP 阻塞 50 Hz 发送。
-  // 2. 视觉线程只传递位姿和时间戳。队列满时丢弃最旧观测，不缓存图像。
+  // 2. 规划只接收位姿和时间戳。预览独立消费最新图像，慢帧直接覆盖。
+  struct Preview {
+    cv::Mat image;
+    std::optional<landing::MarkerObservation> marker;
+    Observation result;
+    const char *status;
+    double detect_ms;
+  };
+  tools::ThreadSafeQueue<Preview> previews(1);
+  std::thread preview_thread;
   tools::ThreadSafeQueue<Observation> observations(8);
   const bool show_scene = telemetry.enabled();
   tools::ThreadSafeQueue<SceneSnapshot> scenes(1);
   std::atomic<bool> stop{false};
   std::thread vision_thread([&] {
     try {
-      ScenePreview scene;
-      auto next_preview = Clock::now();
       while (!stop) {
-        if (show_scene && Clock::now() >= scene.next) {
-          if (auto state = scenes.pop_for(0ms)) {
-            scene.publish(telemetry, cal, *state, side, standoff);
-          }
-        }
         auto frame = camera.try_read_frame();
         if (!frame) {std::this_thread::sleep_for(2ms); continue;}
-        const auto obs = landing::detect_marker(frame->image, cal.intrinsics, cal.distortion,
-          dictionary, id, side, cv::SOLVEPNP_ITERATIVE);
+        const char *status = "NO_MARKER";
+        const auto detect_start = Clock::now();
+        auto obs = landing::detect_marker(frame->image, cal.intrinsics, cal.distortion,
+          dictionary, id, side, cv::SOLVEPNP_ITERATIVE, &status);
+        const double detect_ms = std::chrono::duration<double, std::milli>(Clock::now() - detect_start).count();
         // 每帧先置空。未识别或筛选失败也入队，让主循环能及时撤销旧轨迹。
         Observation result{frame->received_at, std::nullopt};
         // 距离门限检查的是光心到码中心的三维距离（m），重投影误差单位为像素。
         const double range = obs ? cv::norm(obs->t_vec) : 0;
-        if (obs && range >= near_m && range <= far_m && obs->reprojection_error <= max_px) {
+        if (obs && !(range >= near_m && range <= far_m)) {
+          status = "RANGE_REJECT";
+        } else if (obs && !(obs->reprojection_error <= max_px)) {
+          status = "REPROJ_REJECT";
+        } else if (obs) {
           // PnP 得到码系到相机光学系（右、下、前）的变换，图像已由相机模块转正。
           const auto pose = tools::camera_pose(obs->r_vec, obs->t_vec);
           // 外法线与光心指向码中心的向量夹角应大于 90°。只接受正面，再乘相机外参。
           if (pose.linear().col(2).dot(pose.translation()) < 0)
             result.frd_from_marker = cal.body_from_camera * pose;
+          else
+            status = "NORMAL_REJECT";
         }
-        // 先交给规划线程，再按目标 20 FPS 绘制，丢码时也刷新场景。
         observations.push(result);
-        // 显示按视觉观测更新，不受规划的时间对齐门限或求解结果影响。
         if (show_scene) {
-          scene.detected = result.frd_from_marker.has_value();
-          if (scene.detected) {
-            scene.pending_frd = result.frd_from_marker;
-            scene.last_seen = result.captured;
-          }
-        }
-        if (telemetry.enabled() && Clock::now() >= next_preview) {
-          next_preview = std::max(next_preview + 50ms, Clock::now());
-          publishMarker(telemetry, frame->image, cal, obs, result, id, side);
+          previews.push({std::move(frame->image), std::move(obs), result, status, detect_ms});
         }
       }
     } catch (...) {observations.close(std::current_exception());}
@@ -281,6 +314,35 @@ try {
   std::exception_ptr failure;
   auto tick = Clock::now();
   try {
+    // Foxglove 绘图和 JPEG 编码不阻塞下一帧检测。所有场景和图像发布由同一线程完成。
+    if (show_scene) {
+      preview_thread = std::thread([&] {
+        try {
+          ScenePreview scene;
+          auto next_preview = Clock::now();
+          while (!stop) {
+            auto frame = previews.pop_for(10ms);
+            if (frame) {
+              scene.detected = frame->result.frd_from_marker.has_value();
+              if (scene.detected) {
+                scene.pending_frd = frame->result.frd_from_marker;
+                scene.last_seen = frame->result.captured;
+              }
+            }
+            if (Clock::now() >= scene.next) {
+              if (auto state = scenes.pop_for(0ms)) {
+                scene.publish(telemetry, cal, *state, side, standoff);
+              }
+            }
+            if (frame && Clock::now() >= next_preview) {
+              next_preview = std::max(next_preview + 50ms, Clock::now());
+              publishMarker(telemetry, frame->image, cal, frame->marker, frame->result,
+                            id, side, frame->status, frame->detect_ms);
+            }
+          }
+        } catch (...) {observations.close(std::current_exception());}
+      });
+    }
     while (!interrupted) {
       // 非阻塞地取完积压数据。保留最新值，但本轮任一观测或反馈无效都会令 lost 为真。
       bool lost = false;
@@ -316,13 +378,17 @@ try {
         if (trajectory) start.acceleration = trajectory->sample(t).acceleration;
         const auto goal = makeGoal(*target.frd_from_marker, feedback, standoff);
         // 规划失败返回空值，立即替换旧轨迹。本轮成功则从新轨迹 t=0 开始采样。
+        const auto plan_begin = Clock::now();
         trajectory = planner.plan(start, goal);
+        const double plan_ms = std::chrono::duration<double, std::milli>(Clock::now() - plan_begin).count();
         started = now;
         t = 0;
         next_plan = tick + 100ms;
         // 固定本段轨迹的高度基准，避免每次发送都把相对位移叠加到最新反馈上。
         origin_z = feedback.z;
-        std::cout << "goal NED (m): " << goal.position.transpose() << " plan=" << bool(trajectory) << '\n';
+        std::cout << tools::log_timestamp() << "[PLAN] ok=" << bool(trajectory)
+                  << " plan_ms=" << std::fixed << std::setprecision(3) << plan_ms
+                  << " goal_NED_m=(" << goal.position.transpose() << ")" << '\n';
       }
 
       // 5. 每轮从全零目标、Alive=1、Control=0 开始，避免沿用上次的有效指令。
@@ -343,7 +409,10 @@ try {
         } else trajectory.reset();
       }
 #ifdef RM_DRONE_LINUX_UART
-      serial.send(calibrated ? packet : io::TxPacket{});
+      serial.send(packet);
+      logCommand(packet, &packet);
+#else
+      logCommand(packet, nullptr);
 #endif
       if (show_scene) {
         SceneSnapshot state;
@@ -361,14 +430,20 @@ try {
   } catch (...) {failure = std::current_exception();}
   // 6. 正常退出和循环异常共用收尾路径。先等视觉线程退出，再尝试清零两个标志位。
   stop = true;
+  previews.close();
   vision_thread.join();
 #ifdef RM_DRONE_LINUX_UART
-  try {serial.send({0, 0, 0, 0, 0});}
-  catch (...) {if (!failure) throw;}
+  try {
+    const io::TxPacket end{0, 0, 0, 0, 0};
+    serial.send(end);
+    logCommand(end, &end);
+  }
+  catch (...) {if (!failure) failure = std::current_exception();}
 #endif
+  if (preview_thread.joinable()) preview_thread.join();
   if (failure) std::rethrow_exception(failure);
   return 0;
 } catch (const std::exception &e) {
-  std::cerr << "traj_test: " << e.what() << '\n';
+  std::cerr << tools::log_timestamp() << "traj_test: " << e.what() << '\n';
   return 1;
 }

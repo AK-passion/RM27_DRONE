@@ -32,6 +32,7 @@ std::optional<MarkerPose> estimate_marker_pose(
 std::optional<MarkerObservation> detect_marker(
   const cv::Mat &image, const cv::Mat &intrinsics, const cv::Mat &distortion,
   int dictionary, int marker_id, float side_m,
-  cv::SolvePnPMethod method = cv::SOLVEPNP_IPPE_SQUARE);
+  cv::SolvePnPMethod method = cv::SOLVEPNP_IPPE_SQUARE,
+  const char **status = nullptr);
 
 }  // namespace landing

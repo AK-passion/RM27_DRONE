@@ -22,7 +22,7 @@ real/
 └── CMakeLists.txt
 ```
 
-`drone` 提供诊断和任务干跑。`traj_test` 独立执行标记追踪和轨迹规划。Linux 实时模式默认收发串口，未标定时只发 Alive，标定后有效跟踪可自动置位 Control。详见 [跟随测试](real/README.md)。
+`drone` 提供诊断和任务干跑。`traj_test` 独立执行标记追踪和轨迹规划。Linux 实时模式默认收发串口，有效跟踪且规划成功时自动置位 Control，否则只发 Alive。详见 [跟随测试](real/README.md)。
 
 ## 编译
 

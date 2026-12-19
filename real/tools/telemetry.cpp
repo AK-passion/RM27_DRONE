@@ -1,3 +1,4 @@
+#include "tools/log_timestamp.hpp"
 #include "tools/telemetry.hpp"
 
 #include <iostream>
@@ -300,7 +301,7 @@ class SystemMonitor {
         lock.lock();
       }
     } catch (const std::exception &e) {
-      std::cerr << "System monitor stopped: " << e.what() << '\n';
+      std::cerr << tools::log_timestamp() << "System monitor stopped: " << e.what() << '\n';
     }
   }
 
@@ -342,7 +343,7 @@ struct Telemetry::Impl {
     try {
       system_monitor = std::make_unique<SystemMonitor>();
     } catch (const std::exception &e) {
-      std::cerr << "System monitor disabled: " << e.what() << '\n';
+      std::cerr << tools::log_timestamp() << "System monitor disabled: " << e.what() << '\n';
     }
 #endif
   }
@@ -540,12 +541,12 @@ Telemetry::Telemetry(bool enabled, std::string mode, bool show_pose)
 #ifdef RM_HAVE_FOXGLOVE
   try {
     impl_ = std::make_unique<Impl>(mode, show_pose);
-    std::cout << "Foxglove: ws://<board-ip>:8765 (" << mode << ")\n";
+    std::cout << tools::log_timestamp() << "Foxglove: ws://<board-ip>:8765 (" << mode << ")\n";
   } catch (const std::exception &e) {
-    std::cerr << "Debug telemetry disabled: " << e.what() << '\n';
+    std::cerr << tools::log_timestamp() << "Debug telemetry disabled: " << e.what() << '\n';
   }
 #else
-  std::cerr << "Debug telemetry disabled: rebuild with RM_ENABLE_FOXGLOVE=ON\n";
+  std::cerr << tools::log_timestamp() << "Debug telemetry disabled: rebuild with RM_ENABLE_FOXGLOVE=ON\n";
 #endif
 }
 
@@ -560,7 +561,7 @@ void Telemetry::publish(const cv::Mat &image, Fields fields,
   try {
     impl_->publish(image, fields, pose, force);
   } catch (const std::exception &e) {
-    std::cerr << "Debug telemetry disabled: " << e.what() << '\n';
+    std::cerr << tools::log_timestamp() << "Debug telemetry disabled: " << e.what() << '\n';
     impl_.reset();
   }
 #endif
@@ -573,7 +574,7 @@ void Telemetry::publish_scene(const std::vector<SceneBox> &boxes, const std::str
   try {
     impl_->publish_scene(boxes, frame, path);
   } catch (const std::exception &e) {
-    std::cerr << "Debug scene disabled: " << e.what() << '\n';
+    std::cerr << tools::log_timestamp() << "Debug scene disabled: " << e.what() << '\n';
     impl_.reset();
   }
 #endif

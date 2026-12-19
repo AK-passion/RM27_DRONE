@@ -13,7 +13,7 @@ namespace landing {
 std::optional<MarkerObservation> detect_marker(
   const cv::Mat &image, const cv::Mat &intrinsics, const cv::Mat &distortion,
   int dictionary, int marker_id, float side_m,
-  cv::SolvePnPMethod method)
+  cv::SolvePnPMethod method, const char **status)
 {
   const auto markers = cv::aruco::getPredefinedDictionary(dictionary);
   std::vector<std::vector<cv::Point2f>> corners;
@@ -29,6 +29,9 @@ std::optional<MarkerObservation> detect_marker(
   // 仅接受唯一匹配的指定 ID。
   const auto found = std::find(ids.begin(), ids.end(), marker_id);
   if (found == ids.end() || std::count(ids.begin(), ids.end(), marker_id) != 1) {
+    if (status) {
+      *status = ids.empty() ? "NO_MARKER" : (found == ids.end() ? "ID_MISMATCH" : "DUPLICATE_ID");
+    }
     return std::nullopt;
   }
 
@@ -36,6 +39,7 @@ std::optional<MarkerObservation> detect_marker(
   const float half = side_m / 2;
   const std::vector<cv::Point3f> square{
     {-half, half, 0}, {half, half, 0}, {half, -half, 0}, {-half, -half, 0}};
+  if (status) {*status = "PNP_FAILED";}
   MarkerObservation observation;
   if (!cv::solvePnP(square, corners[found - ids.begin()], intrinsics, distortion,
       observation.r_vec, observation.t_vec, false, method) ||
@@ -56,6 +60,7 @@ std::optional<MarkerObservation> detect_marker(
   observation.reprojection_error = projected.empty() ? 0.0 :
     error / static_cast<double>(projected.size());
   if (!std::isfinite(observation.reprojection_error)) {return std::nullopt;}
+  if (status) {*status = "OK";}
   return observation;
 }
 
