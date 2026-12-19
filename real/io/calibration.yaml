@@ -16,4 +16,4 @@ board:
   # 图中横向 10 格、纵向 7 格。检测使用内部交点，共 9 × 6 = 54 个。
   pattern_cols: 9
   pattern_rows: 6
-  square_size_mm: 0.0  # 单格实测边长，单位 mm。可先采图，离线标定前必须填写正值。
+  square_size_mm: 22.0  # 单格实测边长，单位 mm。可先采图，离线标定前必须填写正值。
