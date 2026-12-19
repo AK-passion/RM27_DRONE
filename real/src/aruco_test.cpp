@@ -42,7 +42,8 @@ int main(int argc, char **argv)
       throw std::invalid_argument("Invalid marker size or observation limits");
 
     io::Camera camera(tools::read<std::string>(camera_config, "device"),
-      calibration.width, calibration.height, tools::read<int>(camera_config, "rotation_deg"));
+      calibration.width, calibration.height, tools::read<int>(camera_config, "rotation_deg"),
+      rm_drone::get(camera_config, "mjpg_fps", 0));
     tools::Telemetry telemetry(rm_drone::get(config, "debug", false), "aruco_test");
     using Clock = std::chrono::steady_clock;
     auto last_report = Clock::now();

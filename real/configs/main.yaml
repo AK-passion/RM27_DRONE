@@ -54,9 +54,13 @@ camera:
   # 倒置安装旋转最新消费帧。内参和机体外参须基于旋转后图像标定。
   rotation_deg: 180
   device: "/dev/video0"
-  # Reprojection RMS: 0.2992123387 px
-  image_width: 1280
-  image_height: 960
+  image_width: 800
+  image_height: 600
+  mjpg_fps: 60
+  # 下方矩阵保留原始标定值，假设切换分辨率时视场不变，加载时按比例缩放。
+  # 1280×960 标定重投影 RMS: 0.2992123387 px
+  calibration_width: 1280
+  calibration_height: 960
   camera_matrix:
     - [651.8113384092, 0.0000000000, 593.3772711882]
     - [0.0000000000, 651.1829872556, 494.3186691084]

@@ -62,7 +62,8 @@ int main(int argc, char **argv)
 
     // 使用与轨迹测试相同的相机驱动、分辨率检查和 180 度旋转逻辑。
     std::cout << "Opening " << device << " at " << width << 'x' << height << std::endl;
-    io::Camera camera(device, width, height, tools::read<int>(config, "rotation_deg"));
+    io::Camera camera(device, width, height, tools::read<int>(config, "rotation_deg"),
+      rm_drone::get(config, "mjpg_fps", 0));
     const auto first = camera.read_frame();
     if (first.image.empty()) throw std::runtime_error("Empty first frame");
     std::cout << "First frame: " << first.image.cols << 'x' << first.image.rows

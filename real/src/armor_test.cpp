@@ -33,7 +33,8 @@ int main(int argc, char **argv)
     vision::Detector detector(config_path);
     vision::Solver solver(config_path);
     io::Camera camera(tools::read<std::string>(camera_config, "device"),
-      calibration.width, calibration.height, tools::read<int>(camera_config, "rotation_deg"));
+      calibration.width, calibration.height, tools::read<int>(camera_config, "rotation_deg"),
+      rm_drone::get(camera_config, "mjpg_fps", 0));
     tools::Telemetry telemetry(rm_drone::get(config, "debug", false), "armor_test");
     const double small_width = tools::read<double>(vision_config, "small_armor_bar_distance");
     const double large_width = tools::read<double>(vision_config, "large_armor_bar_distance");

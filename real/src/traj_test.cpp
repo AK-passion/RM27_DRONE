@@ -133,7 +133,8 @@ try {
     limit("max_acceleration_xy"), limit("max_acceleration_z"), limit("max_jerk_xy"),
     limit("max_jerk_z"), limit("max_yaw_rate"), limit("max_yaw_acceleration")});
   io::Camera camera(tools::read<std::string>(cam, "device"), cal.width, cal.height,
-    tools::read<int>(cam, "rotation_deg"));
+    tools::read<int>(cam, "rotation_deg"),
+      rm_drone::get(cam, "mjpg_fps", 0));
 #ifdef RM_DRONE_LINUX_UART
   const auto uart = config["serial"];
   io::Serial serial(tools::read<std::string>(uart, "device"), tools::read<int>(uart, "baud"));
