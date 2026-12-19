@@ -8,6 +8,7 @@
 
 #ifdef __linux__
 #include <cerrno>
+#include <iostream>
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
@@ -219,6 +220,23 @@ struct Camera::Impl {
     fd = -1;
   }
 
+  std::uint64_t dropped_frames = 0;
+  std::chrono::steady_clock::time_point next_warning{};
+
+  // 坏帧仍占用驱动缓冲区。归还后让采集循环重试，不发布图像或更新时间戳。
+  bool drop_frame(std::uint32_t index, const char *reason)
+  {
+    queue(index);
+    ++dropped_frames;
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= next_warning) {
+      std::cerr << "Camera: skipping bad frame (" << reason << "), total dropped: "
+                << dropped_frames << '\n';
+      next_warning = now + std::chrono::seconds(2);
+    }
+    return false;
+  }
+
   // 等待至多 100 ms 取一帧；没有帧（轮询超时或 EAGAIN）返回 false，让调用方检查停止标志。
   bool read(cv::Mat &image, std::chrono::steady_clock::time_point &received_at)
   {
@@ -255,28 +273,28 @@ struct Camera::Impl {
       (buffer.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
     const std::uint32_t index = buffer.index;
 
+    if (buffer.flags & V4L2_BUF_FLAG_ERROR) return drop_frame(index, "V4L2 error flag");
+    if (buffer.bytesused == 0 || buffer.bytesused > captured.length)
+      return drop_frame(index, "invalid payload size");
+
     cv::Mat decoded;
     if (pixel_format == V4L2_PIX_FMT_MJPEG) {
-      if (buffer.bytesused == 0 || buffer.bytesused > captured.length) {
-        queue(index);
-        throw std::runtime_error("V4L2 camera returned an invalid MJPEG buffer size");
-      }
       const cv::Mat encoded(1, static_cast<int>(buffer.bytesused), CV_8UC1, captured.data);
-      decoded = cv::imdecode(encoded, cv::IMREAD_COLOR);
+      try {
+        decoded = cv::imdecode(encoded, cv::IMREAD_COLOR);
+      } catch (const cv::Exception &error) {
+        if (error.code == cv::Error::StsNoMem) throw;
+        return drop_frame(index, "MJPEG decode exception");
+      }
+      if (decoded.empty()) return drop_frame(index, "MJPEG decode failed");
     } else {
       const std::size_t minimum = (static_cast<std::size_t>(height) - 1) * bytes_per_line +
         static_cast<std::size_t>(width) * 2;
-      if (buffer.bytesused < minimum || buffer.bytesused > captured.length) {
-        queue(index);
-        throw std::runtime_error("V4L2 camera returned an invalid YUYV buffer size");
-      }
+      if (buffer.bytesused < minimum) return drop_frame(index, "short YUYV frame");
       const cv::Mat packed(height, width, CV_8UC2, captured.data, bytes_per_line);
       cv::cvtColor(packed, decoded, cv::COLOR_YUV2BGR_YUYV);
     }
     queue(index);
-    if (decoded.empty()) {
-      throw std::runtime_error("Cannot decode V4L2 camera frame");
-    }
     if (monotonic) {
       // V4L2 的 MONOTONIC 即 CLOCK_MONOTONIC，与 Linux 上 steady_clock 的计时原点一致。
       const auto since_epoch = std::chrono::seconds(kernel_time.tv_sec) +
