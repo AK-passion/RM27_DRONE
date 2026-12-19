@@ -22,12 +22,15 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 using namespace rm_drone;
+// 一整圈的弧度，用于航向差分和发送前的角度归一化。
 constexpr double two_pi = 6.283185307179586;
+// Ctrl+C 或 SIGTERM 只置位。主循环退出后再通知视觉线程停止并发送结束包。
 volatile std::sig_atomic_t interrupted = 0;
 void interrupt(int) {interrupted = 1;}
 
 struct Observation
 {
+  // 图像的主机单调时间戳，沿用相机帧时间，不含后续识别耗时。
   Clock::time_point captured;
   // 码系原点在黑色外框中心。正对正向码时，+X 向右、+Y 向上、+Z 垂直码面朝外。
   // 码系随实物旋转。frd_from_marker 将码系中的点变换到机体系（前、右、下）。
@@ -39,9 +42,9 @@ void publishMarker(tools::Telemetry &telemetry, cv::Mat &image, const CameraCali
                    const std::optional<landing::MarkerObservation> &obs,
                    const Observation &result, int id, float side)
 {
-  auto scene = tools::body_scene(cal);
   std::optional<tools::Telemetry::Pose> pose;
   if (obs) {
+    // 绿色表示位姿通过筛选，黄色表示识别到指定 ID 但位姿未通过筛选。
     const bool valid = result.frd_from_marker.has_value();
     const cv::Scalar color = valid ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 255, 255);
     tools::draw_corners(image, obs->corners, color);
@@ -50,18 +53,19 @@ void publishMarker(tools::Telemetry &telemetry, cv::Mat &image, const CameraCali
     if (valid) {
       cv::drawFrameAxes(image, cal.intrinsics, cal.distortion, obs->r_vec, obs->t_vec, side / 2);
       const auto marker = tools::scene_box(*result.frd_from_marker, {side, side, 0.002}, {0.9,0.9,0.9,1});
-      scene.push_back(marker);
       const auto time = std::chrono::duration<double>(result.captured.time_since_epoch()).count();
+      // 发布码中心在 FRD 中的位置、码系到 FRD 的四元数。末尾 false 表示没有速度观测。
       pose = tools::Telemetry::Pose{time, marker.position_m, {}, marker.orientation_wxyz, false};
       const auto &p = marker.position_m;
       cv::putText(image, cv::format("FRD (m) %.2f  %.2f  %.2f", p[0], p[1], p[2]),
         {8, 24}, cv::FONT_HERSHEY_SIMPLEX, 0.6, color, 2);
     }
   }
+  // detected 只表示取得检测结果。位姿是否可用看 /metrics 的 pose_valid。
   telemetry.publish(image, {{"target_id", double(id)}, {"detected", obs ? 1.0 : 0.0}}, pose, true);
-  telemetry.publish_scene(scene);
 }
 
+// 主循环持有的飞控反馈。start.position 始终为零，单独用 z 保存本地 NED 垂直位置。
 struct Feedback
 {
   Eigen::Quaterniond ned_from_frd = Eigen::Quaterniond::Identity();
@@ -71,14 +75,18 @@ struct Feedback
 
   bool update(const io::RxPacket &packet)
   {
+    // 四元数按 w,x,y,z 排列。先检查模长平方，再归一化。时间戳必须严格递增。
     const auto &q = packet.ned_from_body_wxyz;
     Eigen::Quaterniond attitude(q[0], q[1], q[2], q[3]);
     if (!attitude.coeffs().allFinite() || std::abs(attitude.squaredNorm() - 1) > 0.02 ||
         packet.sample_timestamp_ns <= stamp) return false;
     ned_from_frd = attitude.normalized();
+    // 将机头方向投影到北、东平面。机头近乎竖直时无法可靠确定航向。
     const auto forward = ned_from_frd * Eigen::Vector3d::UnitX();
     if (forward.head<2>().norm() < 1e-6) return false;
     const double yaw = std::atan2(forward.y(), forward.x());
+    // 用飞控采样时间差估算航向角速度（rad/s）。跨过 ±π 时取最短角差。
+    // 首包或采样间隔超过 100 ms 时，角速度初值取零。
     const double dt = (packet.sample_timestamp_ns - stamp) * 1e-9;
     start.yaw_rate = stamp && dt <= 0.1 ? std::remainder(yaw - start.yaw, two_pi) / dt : 0;
     start.yaw = yaw;
@@ -93,14 +101,53 @@ MotionState makeGoal(const Eigen::Isometry3d &pose, const Feedback &feedback, do
 {
   // pose.translation() 是从机体原点指向码中心的向量，旋转到 NED（北、东、下）。
   const Eigen::Vector3d marker = feedback.ned_from_frd * pose.translation();
+  // 目标速度、加速度和航向角速度沿用零初值，不预测码的运动。
   MotionState goal;
   // 旋转矩阵第 3 列是码的 +Z 单位向量。期望机体原点在码系 (0, 0, standoff)，单位 m。
   // goal.position 是本次规划的相对位移，原点为当前机体位置，轴向与 NED 一致。
   goal.position = marker + standoff * (feedback.ned_from_frd * pose.linear().col(2));
   // 航向指向码中心的水平投影。投影过短时保持当前航向。
+  // 这里使用当前机体原点到码中心的方向，侧向接近时可能与终点朝向不同。
   goal.yaw = marker.head<2>().norm() > 1e-4 ?
     std::atan2(marker.y(), marker.x()) : feedback.start.yaw;
   return goal;
+}
+
+// 主循环只复制最新状态。场景构造和网络发送留在视觉线程，避免阻塞串口。
+struct SceneSnapshot
+{
+  std::optional<Eigen::Quaterniond> attitude;
+  std::optional<Eigen::Isometry3d> marker_frd;
+  std::optional<Trajectory> plan;
+};
+
+void publishNed(tools::Telemetry &telemetry, const CameraCalibration &cal,
+                const SceneSnapshot &state, double side, double standoff)
+{
+  // 原点跟随机体，轴向固定为北、东、下。没有有效飞控姿态时清空场景。
+  if (!state.attitude) {
+    telemetry.publish_scene({}, "ned");
+    return;
+  }
+  const Eigen::Isometry3d ned_from_body(*state.attitude);
+  auto scene = tools::body_scene(cal, ned_from_body);
+  tools::Telemetry::ScenePath path;
+  if (state.marker_frd) {
+    const Eigen::Isometry3d marker = ned_from_body * *state.marker_frd;
+    scene.push_back(tools::scene_box(marker, {side, side, 0.002}, {0.9, 0.9, 0.9, 1}));
+    // 绿色方块是当前观测的期望机体原点，沿码系 +Z 偏移。
+    auto goal = marker;
+    goal.translate(Eigen::Vector3d(0, 0, standoff));
+    scene.push_back(tools::scene_box(goal, {0.035, 0.035, 0.035}, {0, 1, 0.3, 1}, false));
+  }
+  // 青线是最近一次规划的完整参考轨迹，原点为该次规划起点，不表示实飞历史。
+  if (state.plan) {
+    for (int i = 0; i <= 40; ++i) {
+      const auto p = state.plan->sample(state.plan->duration() * i / 40.0).position;
+      path.push_back({p.x(), p.y(), p.z()});
+    }
+  }
+  telemetry.publish_scene(scene, "ned", path);
 }
 }  // namespace
 
@@ -109,6 +156,7 @@ try {
   namespace fs = std::filesystem;
   if (argc > 2 || (argc == 2 && argv[1][0] == '-'))
     throw std::invalid_argument("Usage: traj_test [MAIN_YAML]");
+  // 1. 初始化。默认从 real/build 上一级的 configs 读取，也可传入 YAML 路径。
   const auto path = argc == 2 ? fs::path(argv[1]) :
     fs::canonical(argv[0]).parent_path().parent_path() / "configs/main.yaml";
   const auto config = tools::load(path.string());
@@ -119,6 +167,7 @@ try {
 
   const int dictionary = tools::read<int>(vision, "landing_dictionary_id");
   const int id = tools::read<int>(vision, "landing_marker_id");
+  // side 是黑色外框边长，用于 PnP 定尺度。standoff 是期望机体原点与码面的距离。
   const float side = tools::read<float>(vision, "landing_marker_side_m");
   const double near_m = tools::read<double>(vision, "landing_min_distance");
   const double far_m = tools::read<double>(vision, "landing_max_distance");
@@ -138,6 +187,7 @@ try {
 #ifdef RM_DRONE_LINUX_UART
   const auto uart = config["serial"];
   io::Serial serial(tools::read<std::string>(uart, "device"), tools::read<int>(uart, "baud"));
+  // 此开关只决定串口能否发送运动目标，关闭时仍执行识别、规划和预览。
   const bool calibrated = get(test, "intrinsics_calibrated", false);
   std::cerr << (calibrated ? "UART: automatic tracking enabled\n" : "UART: Alive only\n");
 #endif
@@ -146,17 +196,29 @@ try {
   std::signal(SIGTERM, interrupt);
 
   // 相机和串口已有采集线程，单独运行检测，避免 PnP 阻塞 50 Hz 发送。
+  // 2. 视觉线程只传递位姿和时间戳。队列满时丢弃最旧观测，不缓存图像。
   tools::ThreadSafeQueue<Observation> observations(8);
+  const bool show_scene = telemetry.enabled();
+  tools::ThreadSafeQueue<SceneSnapshot> scenes(1);
+  auto next_scene = Clock::now();
   std::atomic<bool> stop{false};
   std::thread vision_thread([&] {
     try {
       auto next_preview = Clock::now();
       while (!stop) {
+        if (show_scene && Clock::now() >= next_scene) {
+          if (auto state = scenes.pop_for(0ms)) {
+            publishNed(telemetry, cal, *state, side, standoff);
+            next_scene = Clock::now() + 250ms;
+          }
+        }
         auto frame = camera.try_read_frame();
         if (!frame) {std::this_thread::sleep_for(2ms); continue;}
         const auto obs = landing::detect_marker(frame->image, cal.intrinsics, cal.distortion,
           dictionary, id, side, cv::SOLVEPNP_ITERATIVE);
+        // 每帧先置空。未识别或筛选失败也入队，让主循环能及时撤销旧轨迹。
         Observation result{frame->received_at, std::nullopt};
+        // 距离门限检查的是光心到码中心的三维距离（m），重投影误差单位为像素。
         const double range = obs ? cv::norm(obs->t_vec) : 0;
         if (obs && range >= near_m && range <= far_m && obs->reprojection_error <= max_px) {
           // PnP 得到码系到相机光学系（右、下、前）的变换，图像已由相机模块转正。
@@ -175,6 +237,7 @@ try {
     } catch (...) {observations.close(std::current_exception());}
   });
 
+  // 3. 以下状态只由主循环修改。received 是串口批次接收时间，started 是轨迹起点时间。
   Feedback feedback;
   Observation target{};
   std::optional<Trajectory> trajectory;
@@ -184,6 +247,7 @@ try {
   auto tick = Clock::now();
   try {
     while (!interrupted) {
+      // 非阻塞地取完积压数据。保留最新值，但本轮任一观测或反馈无效都会令 lost 为真。
       bool lost = false;
       while (auto obs = observations.pop_for(0ms)) {
         lost |= !obs->frd_from_marker;
@@ -194,6 +258,7 @@ try {
         for (const auto &packet : batch->packets) {
           const bool valid = feedback.update(packet);
           lost |= !valid;
+          // 同批反馈共用主机接收时间。飞控采样时间只在 Feedback 内部使用。
           received = valid ? Clock::time_point(std::chrono::nanoseconds(batch->received_at_ns)) :
                              Clock::time_point{};
         }
@@ -203,27 +268,38 @@ try {
 #endif
       const auto now = Clock::now();
       double t = std::chrono::duration<double>(now - started).count();
-      if (lost || !target.frd_from_marker || now - target.captured > 150ms ||
-          now - received > 100ms || std::chrono::abs(target.captured - received) > 100ms) {
+      // 4. 图像最多保留 150 ms，反馈最多保留 100 ms，二者时间差最多 100 ms。
+      // 这里只检查时间窗口，没有把姿态插值到图像曝光时刻。
+      const bool invalid = lost || !target.frd_from_marker || now - target.captured > 150ms ||
+          now - received > 100ms || std::chrono::abs(target.captured - received) > 100ms;
+      if (invalid) {
         trajectory.reset();
       } else if (!trajectory || tick >= next_plan) {
+        // 有轨迹时每 100 ms 重规划，无轨迹时每轮尝试。起点速度和航向取实际反馈。
+        // 仅加速度沿用旧轨迹此刻的参考值，首次或丢失后取零，因此速度可能跳变。
         auto start = feedback.start;
         if (trajectory) start.acceleration = trajectory->sample(t).acceleration;
         const auto goal = makeGoal(*target.frd_from_marker, feedback, standoff);
+        // 规划失败返回空值，立即替换旧轨迹。本轮成功则从新轨迹 t=0 开始采样。
         trajectory = planner.plan(start, goal);
         started = now;
         t = 0;
         next_plan = tick + 100ms;
+        // 固定本段轨迹的高度基准，避免每次发送都把相对位移叠加到最新反馈上。
         origin_z = feedback.z;
         std::cout << "goal NED (m): " << goal.position.transpose() << " plan=" << bool(trajectory) << '\n';
       }
 
+      // 5. 每轮从全零目标、Alive=1、Control=0 开始，避免沿用上次的有效指令。
       io::TxPacket packet;
       if (trajectory) {
+        // sample 内部将时间限制在轨迹区间内，超出时返回终点状态。
         const auto state = trajectory->sample(t);
         // 轨迹给出相对下移量，串口发送 PX4 本地 NED 的绝对 z 目标。
         const double z = origin_z + state.position.z();
+        // z 在线路上以 int16 毫米传输。越界时清空轨迹，本轮只发 Alive。
         if (z >= -32.768 && z <= 32.767) {
+          // XY 发 NED 速度（m/s），Z 发位置（m，向下为正），航向发弧度。
           packet.vx = state.velocity.x();
           packet.vy = state.velocity.y();
           packet.z = z;
@@ -234,11 +310,22 @@ try {
 #ifdef RM_DRONE_LINUX_UART
       serial.send(calibrated ? packet : io::TxPacket{});
 #endif
+      if (show_scene) {
+        SceneSnapshot state;
+        if (feedback.stamp && now - received <= 100ms) {
+          state.attitude = feedback.ned_from_frd;
+          if (!invalid) state.marker_frd = target.frd_from_marker;
+          state.plan = trajectory;
+        }
+        scenes.push(std::move(state));
+      }
+      // 目标周期 20 ms（50 Hz）。若本轮超时，从当前时间重新计时，不连续补发。
       tick += 20ms;
       if (tick < Clock::now()) tick = Clock::now() + 20ms;
       std::this_thread::sleep_until(tick);
     }
   } catch (...) {failure = std::current_exception();}
+  // 6. 正常退出和循环异常共用收尾路径。先等视觉线程退出，再尝试清零两个标志位。
   stop = true;
   vision_thread.join();
 #ifdef RM_DRONE_LINUX_UART

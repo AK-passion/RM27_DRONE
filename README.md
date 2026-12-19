@@ -122,7 +122,7 @@ cmake --build real/build --target traj_test camera_test serial_test armor_test a
 | Image | `/camera/image` |
 | Raw Messages / Plot | `/metrics`（数值、定位有效性、位置和速度） |
 | Raw Messages / Plot | `/system`（CPU、内存、温度、JPEG 编码耗时与图像带宽） |
-| 3D | `/vision/scene`（视觉测试，固定坐标系 `body`） |
+| 3D | `/vision/scene`（`traj_test` 选 `ned`，其他视觉测试选 `body`） |
 
 系统监控每秒独立采样一次；系统 CPU 为全部核心的总占用比例（0–100%），进程 CPU 以单核 100% 为基准（可超过 100%）。内存使用 MiB，温度单位为 ℃。图像带宽仅统计 JPEG 有效载荷，不包含网络协议开销；无法读取的指标不发送。
 

@@ -29,17 +29,18 @@ inline void draw_corners(cv::Mat &image, const std::vector<cv::Point2f> &corners
 
 
 // 机身尺寸仅为示意，不代表实测机架尺寸；相机外参使用实际标定。
-inline std::vector<Telemetry::SceneBox> body_scene(const rm_drone::CameraCalibration &cal)
+inline std::vector<Telemetry::SceneBox> body_scene(const rm_drone::CameraCalibration &cal,
+  const Eigen::Isometry3d &world_from_body = Eigen::Isometry3d::Identity())
 {
   Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
   std::vector<Telemetry::SceneBox> scene;
-  scene.push_back(scene_box(pose, {0.12, 0.08, 0.035}, {0.3, 0.35, 0.4, 1}));
+  scene.push_back(scene_box(world_from_body * pose, {0.12, 0.08, 0.035}, {0.3, 0.35, 0.4, 1}));
   for (double x : {-0.09, 0.09})
     for (double y : {-0.09, 0.09}) {
       pose.translation() = Eigen::Vector3d(x, y, 0);
-      scene.push_back(scene_box(pose, {0.055, 0.055, 0.012}, {0.45, 0.5, 0.55, 1}, false));
+      scene.push_back(scene_box(world_from_body * pose, {0.055, 0.055, 0.012}, {0.45, 0.5, 0.55, 1}, false));
     }
-  scene.push_back(scene_box(cal.body_from_camera, {0.025, 0.025, 0.035},
+  scene.push_back(scene_box(world_from_body * cal.body_from_camera, {0.025, 0.025, 0.035},
     {0.9, 0.7, 0.1, 1}));
   return scene;
 }

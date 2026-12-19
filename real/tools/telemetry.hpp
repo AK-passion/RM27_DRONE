@@ -50,7 +50,9 @@ class Telemetry {
     std::array<double, 4> color_rgba;
     bool axes = true;
   };
-  void publish_scene(const std::vector<SceneBox> &boxes);
+  using ScenePath = std::vector<std::array<double, 3>>;
+  void publish_scene(const std::vector<SceneBox> &boxes, const std::string &frame = "body",
+                     const ScenePath &path = {});
 
  private:
   struct Impl;

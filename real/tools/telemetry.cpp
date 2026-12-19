@@ -347,7 +347,7 @@ struct Telemetry::Impl {
   }
 
 
-  void publish_scene(const std::vector<SceneBox> &boxes)
+  void publish_scene(const std::vector<SceneBox> &boxes, const std::string &frame, const ScenePath &path)
   {
     if (!visual_scene)
       visual_scene.emplace(checked(msg::SceneUpdateChannel::create("/vision/scene")));
@@ -360,7 +360,7 @@ struct Telemetry::Impl {
     msg::SceneEntity entity;
     entity.timestamp = msg::Timestamp{static_cast<uint32_t>(ns / 1000000000),
       static_cast<uint32_t>(ns % 1000000000)};
-    entity.frame_id = "body";
+    entity.frame_id = frame;
     entity.id = "visual_test";
     entity.frame_locked = true;
     // 同一实体每次完整替换，目标丢失时不会残留旧模型。
@@ -394,6 +394,16 @@ struct Telemetry::Impl {
         line.points = {{0, 0, 0}, end};
         entity.lines.push_back(std::move(line));
       }
+    }
+    if (path.size() > 1) {
+      msg::LinePrimitive line;
+      line.type = msg::LinePrimitive::LineType::LINE_STRIP;
+      line.pose = msg::Pose{msg::Vector3{}, msg::Quaternion{0, 0, 0, 1}};
+      line.thickness = 3;
+      line.scale_invariant = true;
+      line.color = msg::Color{0, 0.85, 1, 1};
+      for (const auto &p : path) line.points.push_back({p[0], p[1], p[2]});
+      entity.lines.push_back(std::move(line));
     }
     msg::SceneUpdate update;
     update.entities.push_back(std::move(entity));
@@ -555,12 +565,12 @@ void Telemetry::publish(const cv::Mat &image, Fields fields,
 #endif
 }
 
-void Telemetry::publish_scene(const std::vector<SceneBox> &boxes)
+void Telemetry::publish_scene(const std::vector<SceneBox> &boxes, const std::string &frame, const ScenePath &path)
 {
 #ifdef RM_HAVE_FOXGLOVE
   if (!impl_) return;
   try {
-    impl_->publish_scene(boxes);
+    impl_->publish_scene(boxes, frame, path);
   } catch (const std::exception &e) {
     std::cerr << "Debug scene disabled: " << e.what() << '\n';
     impl_.reset();
