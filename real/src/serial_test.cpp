@@ -1,5 +1,4 @@
-// 中文导读（serial_test）：串口联调入口，显示回传并发送测试包。
-// 通信联调入口：显示飞控回传数据，同时发送存活包；实际请求标志见 send 调用。
+// 显示飞控状态回传。serial.test_receive_only 为 true 时只接收。
 #include "tools/config.hpp"
 #include "tools/telemetry.hpp"
 #include "io/serial/serial.hpp"
@@ -21,6 +20,7 @@ int main(int argc, char **argv)
   try {
     const auto config = tools::load(argv[1]);
     const auto settings = config["serial"];
+    const bool receive_only = rm_drone::get(settings, "test_receive_only", false);
     io::Serial serial(tools::read<std::string>(settings, "device"),
       tools::read<int>(settings, "baud"));
 
@@ -33,7 +33,7 @@ int main(int argc, char **argv)
     std::cout << std::setprecision(9);
     while (true) {
       const auto now = std::chrono::steady_clock::now();
-      if (now >= next_send) {
+      if (!receive_only && now >= next_send) {
         serial.send(io::TxPacket{});  // 只声明 Alive，Control 始终为 0。
         next_send = now + std::chrono::seconds(1);
       }
@@ -52,7 +52,7 @@ int main(int argc, char **argv)
           {"vx / m/s", packet.velocity_ned_m_s[0]},
           {"vy / m/s", packet.velocity_ned_m_s[1]},
           {"vz / m/s", packet.velocity_ned_m_s[2]},
-          {"z / m", packet.position_z_ned_m},
+          {"z NED / m（向下为正）", packet.position_z_ned_m},
           {"接收状态位", static_cast<double>(packet.px4_flags)}});
       }
       std::cout.flush();
