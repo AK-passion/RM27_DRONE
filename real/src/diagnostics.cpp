@@ -269,7 +269,6 @@ int run_diagnostics(int argc, char **argv, const std::string &mode)
       if (image.empty()) {
         throw std::runtime_error("Cannot read image: " + input);
       }
-      rm_drone::scaleIntrinsics(intrinsics, calibration, image.size());
       return process(image) ? 0 : 2;
     }
 
@@ -279,7 +278,6 @@ int run_diagnostics(int argc, char **argv, const std::string &mode)
       throw std::invalid_argument("USB mode requires image_width and image_height in calibration");
     }
 
-    rm_drone::scaleIntrinsics(intrinsics, calibration, {width, height});
     io::Camera camera(input, width, height,
       rm_drone::get(calibration, "rotation_deg", 0), rm_drone::get(calibration, "mjpg_fps", 0));
     while (true) {

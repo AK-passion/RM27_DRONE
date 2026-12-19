@@ -75,16 +75,6 @@ cv::Mat readCalibrationMatrix(const YAML::Node & node, int flat_rows)
   return cv::Mat(rows, cols, CV_64F, data.data()).clone();
 }
 
-void scaleIntrinsics(cv::Mat & k, const YAML::Node & camera, cv::Size size)
-{
-  if (!camera["calibration_width"] && !camera["calibration_height"]) return;
-  const int w = tools::read<int>(camera, "calibration_width");
-  const int h = tools::read<int>(camera, "calibration_height");
-  if (w <= 0 || h <= 0 || 1LL * size.width * h != 1LL * size.height * w)
-    throw std::invalid_argument("Invalid calibration size or mismatched aspect ratio");
-  k.rowRange(0, 2) *= static_cast<double>(size.width) / w;
-}
-
 bool loadCameraCalibration(const std::string & path, CameraCalibration & calibration, std::string * error)
 {
   const auto fail = [&](const std::string & message) {
@@ -116,7 +106,6 @@ bool loadCameraCalibration(const std::string & path, CameraCalibration & calibra
       return fail("distortion_coefficients must be finite");
     }
     distortion.convertTo(distortion, CV_64F);
-    scaleIntrinsics(intrinsics, storage, {calibration.width, calibration.height});
     calibration.intrinsics = intrinsics;
     calibration.distortion = distortion;
 
