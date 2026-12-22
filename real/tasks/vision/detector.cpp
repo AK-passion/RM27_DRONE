@@ -9,9 +9,12 @@
 
 namespace vision {
 Detector::Detector(const std::string &config_path)
+  : Detector(tools::load(config_path)) {}
+
+Detector::Detector(const YAML::Node &root)
 {
   // 读取视觉配置；仅为所选后端初始化所需参数。
-  const auto config = tools::load(config_path)["vision"];
+  const auto config = root["vision"];
   const bool use_traditional = tools::read<bool>(config, "use_traditional");
   color_ = tools::read<std::string>(config, "enemy_color");
   if (color_ != "red" && color_ != "blue")

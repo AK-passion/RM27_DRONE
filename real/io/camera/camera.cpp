@@ -3,6 +3,7 @@
 // 采集实现：只保留最新帧以限制延迟，采集线程的异常在读取端重新抛出。
 #include "tools/log_timestamp.hpp"
 #include "io/camera/camera.hpp"
+#include "tools/config.hpp"
 
 #include <stdexcept>
 #include <utility>
@@ -342,6 +343,18 @@ struct Camera::Impl {
 
 #endif
 
+Camera::Camera(const std::string &config_path, Output output)
+  : Camera(tools::load(config_path)["camera"], output)
+{
+}
+
+Camera::Camera(const YAML::Node &camera, Output output)
+  : Camera(tools::read<std::string>(camera, "device"), tools::read<int>(camera, "image_width"),
+      tools::read<int>(camera, "image_height"), tools::read<int>(camera, "rotation_deg"),
+      rm_drone::get(camera, "mjpg_fps", 0), output)
+{
+}
+
 Camera::Camera(const std::string &device, int width, int height, int rotation_deg, int mjpg_fps, Output output)
     : size_(width, height), rotation_deg_(rotation_deg), output_(output)
 {
@@ -354,77 +367,47 @@ Camera::Camera(const std::string &device, int width, int height, int rotation_de
 
 Camera::~Camera()
 {
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    stopping_ = true;
-  }
-  ready_.notify_all();
+  stopping_ = true;
+  frames_.close();
   worker_.join();
-  impl_.reset();
 }
 
 void Camera::capture()
 {
   try {
-    while (true) {
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (stopping_) return;
-      }
-
-      cv::Mat image;
-      std::chrono::steady_clock::time_point received_at;
-      if (!impl_->read(image, received_at, output_)) continue;
-      if (image.empty()) {
-        throw std::runtime_error("Camera frame read failed");
-      }
-      if (image.size() != size_) {
+    while (!stopping_) {
+      Frame frame;
+      if (!impl_->read(frame.image, frame.received_at, output_)) continue;
+      if (frame.image.empty()) throw std::runtime_error("Camera frame read failed");
+      if (frame.image.size() != size_)
         throw std::runtime_error("Capture size differs from calibration size");
-      }
-
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        // 用最新帧替换待处理帧，限制消费者处理落后时的积压。
-        pending_ = Frame{std::move(image), received_at};
-      }
-      ready_.notify_one();
+      frames_.push(std::move(frame));  // 队列容量为 1，慢消费者只取最新帧
     }
   } catch (...) {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      error_ = std::current_exception();
-    }
-    ready_.notify_all();
+    frames_.close(std::current_exception());
   }
+}
+
+// 只旋转实际消费的帧，保留采集时间戳。
+Camera::Frame Camera::orient(Frame frame) const
+{
+  if (rotation_deg_ == 180) cv::rotate(frame.image, frame.image, cv::ROTATE_180);
+  return frame;
 }
 
 Camera::Frame Camera::read_frame()
 {
-  std::unique_lock<std::mutex> lock(mutex_);
-  ready_.wait(lock, [this] { return pending_ || error_ || stopping_; });
-  // 将后台线程的采集异常传回主处理线程。
-  if (error_) std::rethrow_exception(error_);
-  if (stopping_) throw std::runtime_error("Camera stopped");
-  auto frame = std::move(*pending_);
-  pending_.reset();
-  // 释放队列锁后只旋转实际消费帧，时间戳保留原采集时刻。
-  lock.unlock();
-  if (rotation_deg_ == 180) cv::rotate(frame.image, frame.image, cv::ROTATE_180);
-  return frame;
+  auto frame = frames_.pop();
+  if (!frame) throw std::runtime_error("Camera stopped");
+  return orient(std::move(*frame));
 }
 
-std::optional<Camera::Frame> Camera::try_read_frame()
+std::optional<Camera::Frame> Camera::try_read_frame(std::chrono::milliseconds timeout)
 {
-  std::unique_lock<std::mutex> lock(mutex_);
-  // 不等待新帧，但已记录的采集异常仍要传回调用方。
-  if (error_) std::rethrow_exception(error_);
+  auto frame = frames_.pop_for(timeout);
   if (stopping_) throw std::runtime_error("Camera stopped");
-  if (!pending_) return std::nullopt;
-  auto frame = std::move(*pending_);
-  pending_.reset();
-  lock.unlock();
-  if (rotation_deg_ == 180) cv::rotate(frame.image, frame.image, cv::ROTATE_180);
-  return frame;
+  if (!frame) return std::nullopt;
+  return orient(std::move(*frame));
 }
 
 cv::Mat Camera::read()

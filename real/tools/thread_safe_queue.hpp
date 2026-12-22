@@ -35,11 +35,7 @@ class ThreadSafeQueue {
   std::optional<T> pop() {
     std::unique_lock<std::mutex> lock(mutex_);
     ready_.wait(lock, [this] { return closed_ || !queue_.empty(); });
-    if (error_) std::rethrow_exception(error_);
-    if (queue_.empty()) return std::nullopt;
-    auto value = std::move(queue_.front());
-    queue_.pop_front();
-    return value;
+    return pop_locked();
   }
 
   // Return an empty result on timeout, or when the closed queue has drained.
@@ -48,11 +44,7 @@ class ThreadSafeQueue {
     if (timeout.count() > 0 && !ready_.wait_for(lock, timeout, [this] { return closed_ || !queue_.empty(); })) {
       return std::nullopt;
     }
-    if (error_) std::rethrow_exception(error_);
-    if (queue_.empty()) return std::nullopt;
-    auto value = std::move(queue_.front());
-    queue_.pop_front();
-    return value;
+    return pop_locked();
   }
 
   // Wake waiting consumers when the producer stops or fails.
@@ -67,6 +59,15 @@ class ThreadSafeQueue {
   }
 
  private:
+  // 两种等待方式共用同一取出规则。后台异常优先于队列中残留的旧数据。
+  std::optional<T> pop_locked() {
+    if (error_) std::rethrow_exception(error_);
+    if (queue_.empty()) return std::nullopt;
+    auto value = std::move(queue_.front());
+    queue_.pop_front();
+    return value;
+  }
+
   const std::size_t capacity_;
   std::mutex mutex_;
   std::condition_variable ready_;

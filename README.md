@@ -6,7 +6,7 @@
 
 ```text
 real/
-├── src/             主程序、串口测试、ArUco 跟随测试
+├── src/             相机、串口、ArUco 观测及两个跟随入口
 ├── io/
 │   ├── camera/      USB 相机采集
 │   └── serial/      UART 通信与数据队列
@@ -14,15 +14,16 @@ real/
 │   ├── vio/         保留的第三方 OpenVINS 源码，不参与构建
 │   ├── vision/      传统 CV、YOLO 检测及 PnP 解算
 │   ├── localization/ ArUco / AprilTag 相对位姿观测
-│   ├── planning/    五次多项式轨迹生成与采样
-│   └── mission/     任务状态机
+│   ├── planning/    滚动规划、五次多项式轨迹生成与采样
+│   └── strike/      独立编译的旧离线模块，未接入跟随程序
 ├── tools/           标定参数读取、队列、CRC 等公共工具
-├── configs/         main.yaml
+├── calibration/     标定图像采集与离线标定
+├── configs/         main.yaml 和 calibration.yaml
 ├── assets/          模型权重与许可
 └── CMakeLists.txt
 ```
 
-`drone` 提供诊断和任务干跑。`traj_test` 独立执行标记追踪和轨迹规划。Linux 实时模式默认收发串口，有效跟踪且规划成功时自动置位 Control，否则只发 Alive。详见 [跟随测试](real/README.md)。
+`traj_test` 独立执行标记追踪和轨迹规划。Linux 实时模式默认收发串口，有效跟踪且规划成功时自动置位 Control，否则只发 Alive。详见 [跟随测试](real/README.md)。
 
 ## 编译
 
@@ -48,17 +49,8 @@ cmake --build real/build --parallel 1
 以下命令均相对于仓库根目录。
 
 ```bash
-# 只接收并显示飞控状态
-./real/build/drone --state real/configs/main.yaml
-
 # ArUco 实时跟随，Linux 下自动打开串口
 ./real/build/traj_test
-
-# 视觉标记相对位姿诊断
-./real/build/drone --locate-hangar real/configs/main.yaml
-
-# 检查任务配置
-./real/build/drone --check-hangar-task real/configs/main.yaml
 ```
 
 串口联调程序 `serial_test` 显示状态并发送 Alive 包，Control 保持为 0。
@@ -106,7 +98,7 @@ curl -fL 'https://github.com/foxglove/foxglove-sdk/releases/download/sdk%2Fv0.24
 unzip -o /tmp/foxglove-sdk.zip -d "$HOME/foxglove-sdk"
 cmake -S real -B real/build -DRM_ENABLE_OPENVINO=OFF \
   -DRM_ENABLE_FOXGLOVE=ON -DCMAKE_PREFIX_PATH="$HOME/foxglove-sdk/foxglove"
-cmake --build real/build --target traj_test camera_test serial_test armor_test aruco_test drone --parallel 1
+cmake --build real/build --target traj_test camera_test serial_test armor_test aruco_test --parallel 1
 ```
 
 将 `real/configs/main.yaml` 中的 `debug` 改为 `true`，运行现有程序即可启动调试服务。例如：
@@ -124,28 +116,27 @@ cmake --build real/build --target traj_test camera_test serial_test armor_test a
 | Image | `/camera/image` |
 | Raw Messages / Plot | `/metrics`（数值、定位有效性、位置和速度） |
 | Raw Messages / Plot | `/system`（CPU、内存、温度、JPEG 编码耗时与图像带宽） |
-| 3D | `/vision/scene`（`traj_test` 选 `enu`，其他视觉测试选 `body`） |
+| 3D | `/vision/scene`（`traj_test` 和 `armor_test` 选 `enu`，其他视觉测试选 `body`） |
 
 系统监控每秒独立采样一次；系统 CPU 为全部核心的总占用比例（0–100%），进程 CPU 以单核 100% 为基准（可超过 100%）。内存使用 MiB，温度单位为 ℃。图像带宽仅统计 JPEG 有效载荷，不包含网络协议开销；无法读取的指标不发送。
 
-图像预览最多 2 FPS，数值通常 4 Hz，状态变化可立即发布。没有客户端时不编码图像。
+默认图像预览上限为 2 FPS，数值通常为 4 Hz。两个跟随入口单独调度预览，目标为 20 FPS，实际帧率受识别和传输速度影响。没有客户端时不编码图像。
 Foxglove 仅提供只读诊断。
 一次只运行一个采集程序；服务监听 8765，只在可信局域网使用。
-`debug: false` 不启动服务；不需要 SDK 时可用 `RM_ENABLE_FOXGLOVE=OFF` 构建。
+两个跟随程序优先读取 `traj_test.preview`，未配置时使用 `debug`。无需 SDK 时可用 `RM_ENABLE_FOXGLOVE=OFF` 构建。
 当前 SDK 接入仍需香橙派编译及实际连接验证。
 
-## 独立视觉测试
+## 固定机库装甲板引导
 
-使用实际标定的相机内参、畸变、分辨率，以及相机光学系到 FRD 机体系的 `camera.T_body_from_camera`。无需串口。
+**Linux 上的 `armor_test` 会直接打开相机和串口，目标与反馈有效且规划成功时自动发送控制指令。** 同一时间只运行一个引导程序。独立的 `aruco_test` 仍仅作视觉观测，不打开串口。
 
 ```bash
-cmake --build real/build --target armor_test aruco_test --parallel 1
-./real/build/armor_test
-# 或
-./real/build/aruco_test
+cmake --build real/build --target armor_test --parallel 1
 ```
 
-开启 debug 后，在 Foxglove 添加 Image（`/camera/image`）和 3D（`/vision/scene`，固定坐标系 `body`）。模型为尺寸示意，机身并非实际 CAD 模型；目标丢失后不保留旧目标。两个程序只进行观测和显示，不发送飞控指令。
+入口为 `./real/build/armor_test`。先在电机断电的台架核对灯条颜色、尺寸和坐标方向。程序按 `vision.enemy_color` 筛选灯条，用大小板灯条中心间距和灯条长度解算位姿。仅在画面内有唯一候选且解算通过时引导。装甲板没有唯一 ID，应确保画面内没有其他同色同形灯条。
+
+两个引导入口共用 `traj_test.standoff_m` 和 `traj_test.preview`。机头朝向标志中心，机体目标位于板面外法线方向 0.30 m。Foxglove 订阅 `/camera/image` 和 `/vision/scene`，3D 固定和显示参考系均选 `enu`。
 
 ## 配置
 
@@ -156,9 +147,8 @@ cmake --build real/build --target armor_test aruco_test --parallel 1
 | `camera` | 设备、分辨率、图像旋转、内参、畸变和安装外参 |
 | `serial` | UART 设备与波特率 |
 | `planning` | 轨迹速度、加速度、加加速度与航向约束 |
-| `traj_test` | 跟随距离与内参标定确认 |
+| `traj_test` | 跟随距离与 Foxglove 预览开关 |
 | `vision` | 传统 CV / YOLO 后端、颜色及视觉标记参数 |
-| `hangar_task` | 机库标记位姿及任务参数 |
 
 相机使用 pinhole/radtan，内参和畸变必须根据实际设备标定。倒置相机的图像先旋转 180°。所有机体系均使用 FRD（前、右、下），相机光学系为右、下、前，飞控速度和位置使用 NED。主机收包时间与飞控采样时间的时钟起点不同。
 

@@ -1,6 +1,8 @@
 // 中文导读（serial）：UART 读写、后台收包和 AK 帧校验解码。
 #include "io/serial/serial.hpp"
 
+#include "tools/config.hpp"
+#include <cmath>
 #include <cerrno>
 #include <chrono>
 #include <exception>
@@ -32,7 +34,58 @@ speed_t baud_rate(int baud)
   }
 }
 
+// 姿态和速度取自同一包。无效包不覆盖差分所需的上一次合法采样。
+bool update_state(rm_drone::FlightState &state, const RxPacket &packet)
+{
+  const auto &q = packet.ned_from_body_wxyz;
+  Eigen::Quaterniond attitude(q[0], q[1], q[2], q[3]);
+  if (!attitude.coeffs().allFinite() || std::abs(attitude.squaredNorm() - 1) > 0.02 ||
+      packet.sample_timestamp_ns <= state.sample_timestamp_ns) return false;
+  attitude.normalize();
+  const Eigen::Vector3d forward = attitude * Eigen::Vector3d::UnitX();
+  if (forward.head<2>().norm() < 1e-6) return false;
+
+  const double yaw = std::atan2(forward.y(), forward.x());
+  const double dt = (packet.sample_timestamp_ns - state.sample_timestamp_ns) * 1e-9;
+  state.yaw_rate = state.sample_timestamp_ns && dt <= 0.1 ?
+    std::remainder(yaw - state.yaw, 2 * M_PI) / dt : 0;
+  state.yaw = yaw;
+  state.ned_from_frd = attitude;
+  state.sample_timestamp_ns = packet.sample_timestamp_ns;
+  state.z = packet.position_z_ned_m;
+  for (int i = 0; i < 3; ++i) state.velocity[i] = packet.velocity_ned_m_s[i];
+  return true;
+}
+
 }  // namespace
+
+Serial::Serial(const std::string &config_path)
+  : Serial(tools::load(config_path)["serial"])
+{
+}
+
+Serial::Serial(const YAML::Node &serial)
+  : Serial(tools::read<std::string>(serial, "device"), tools::read<int>(serial, "baud"))
+{
+}
+
+rm_drone::FlightState Serial::state()
+{
+  bool lost = false;
+  while (auto batch = try_read_state()) {
+    const auto received = rm_drone::TimePoint(std::chrono::duration_cast<rm_drone::TimePoint::duration>(
+      std::chrono::nanoseconds(batch->received_at_ns)));
+    for (const auto &packet : batch->packets) {
+      latest_.valid = update_state(latest_, packet);
+      latest_.received = received;
+      lost |= !latest_.valid;
+    }
+  }
+  // 同轮先坏后好也只撤销一轮，下一轮可用已缓存的最新合法包。
+  auto result = latest_;
+  result.valid = !lost && result.fresh(std::chrono::steady_clock::now());
+  return result;
+}
 
 Serial::Serial(const std::string &device, int baud, ReceiveMode mode)
     : fd_(::open(device.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC)), mode_(mode)

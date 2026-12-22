@@ -19,6 +19,7 @@ class Detector {
 public:
   // 读取 YAML 并初始化选定的检测后端。
   explicit Detector(const std::string &config_path);
+  explicit Detector(const YAML::Node &root);
   // 输入 BGR 彩色图像，返回当前帧的装甲板候选，不负责位姿解算。
   std::vector<Armor> detect(const cv::Mat &bgr);
 

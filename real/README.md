@@ -8,15 +8,16 @@ cmake --build real/build --target traj_test --parallel 1
 ./real/build/traj_test
 ```
 
-从 `real/build` 目录可直接运行 `./traj_test`。程序依次在可执行文件上一级目录、可执行文件目录、当前目录及其 `real` 子目录中查找 `configs/main.yaml`，启动时打印路径。也可以显式指定 `./traj_test /path/to/main.yaml`。
+在 `real/build` 目录运行 `./traj_test` 或 `./armor_test`。两个入口默认从可执行文件的上一级目录读取 `configs/main.yaml`，也可以传入配置文件路径，例如 `./traj_test /path/to/main.yaml`。启动时只读一次配置，相机、串口、视觉、规划和预览共用这份参数。
 
-Linux 实时模式默认打开串口，CSV 中的预览使用最近一次飞控反馈和规划结果。有效跟踪且规划成功时自动置位 Control，否则只发 Alive。非 Linux 平台和视频回放只做预览，假定机体静止、水平朝北，初始 NED z 为 0。使用 `--video 文件路径` 可回放已按标定方向旋转的视频，分辨率须与配置一致。回放不打开串口。
+**Linux 下两个跟随程序都会打开串口。** 只想查看 ArUco 位姿时，使用不打开串口的 `aruco_test`。非 Linux 构建的跟随入口只输出参考值，按静止、水平朝北、NED z 为 0 处理。
 
 ## 坐标和目标
 
 - 所有机体系均采用 FRD。相机画面先旋转 180°，再用 `camera.T_body_from_camera` 把光学系（右、下、前）转换成 FRD。光心在机体前 5 cm、下 1 cm，镜头下俯 15°。
-- `vision` 使用 DICT_4X4_50、ID 0、黑框边长 0.12 m。画面内必须有唯一匹配，距离和重投影误差须通过配置门限。
-- 机体原点的目标为码中心沿码面外法线偏移 `traj_test.standoff_m`，默认 0.30 m。航向指向码中心。程序启动时按水平机体、竖直码面检查四角是否在视野内，提示只用于排查几何问题。
+- ArUco 默认字典为 DICT_4X4_50，ID 为 0，黑色外框边长为 0.10 m。跟随程序只接受唯一匹配，并检查距离、重投影误差和标记正面朝向。
+- `aruco_test` 独立观测使用 IPPE_SQUARE，质量筛选只检查距离和重投影误差。`traj_test` 使用 ITERATIVE，两者对同一帧的验收结果可能不同。
+- 两个跟随入口分别用 ArUco 和固定机库装甲板生成 FRD 观测。机体目标是标志中心沿板面外法线偏移 `traj_test.standoff_m`，默认 0.30 m。航向指向标志中心。
 
 ## Linux 串口联调
 
@@ -30,10 +31,10 @@ Linux 实时模式默认打开串口，CSV 中的预览使用最近一次飞控�
 
 控制循环目标为 50 Hz，每约 100 ms 重规划。按主机收包时间近似匹配反馈，图像超过 150 ms、反馈超过 100 ms、两者相差超过 100 ms、丢码、姿态或规划无效时清除 Control。正常退出时尝试发送全部标志清零的末帧。电控须独立处理失联、执行许可和指令失效。清除 Control 本身不保证飞机悬停。
 
-任务干跑和独立识别模块保留。旧终端任务算法只输出离线速度参考，不连接串口。第三方 OpenVINS 源码保留在 `tasks/vio/open_vins`，不参与项目构建。
+独立识别模块保留。旧终端任务算法只输出离线速度参考，不连接串口。第三方 OpenVINS 源码保留在 `tasks/vio/open_vins`，不参与项目构建。
 
 ## 相机时间戳
 
 Linux 上 `io::Camera` 直接使用 V4L2 mmap 采集，优先取
 `V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC` 缓冲时间戳；驱动不提供单调时间戳或非 Linux
-平台退回 `steady_clock::now()`。`try_read_frame()` 可用于后续 50 Hz 控制循环。
+平台退回 `steady_clock::now()`。`try_read_frame()` 默认立即返回。跟随程序的视觉线程最多等待 10 ms，有帧即唤醒。主控制循环独立采样发送。

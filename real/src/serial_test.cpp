@@ -8,8 +8,6 @@
 #include <iomanip>
 #include <iostream>
 
-#include <yaml-cpp/yaml.h>
-
 int main(int argc, char **argv)
 {
   if (argc != 2) {
@@ -21,8 +19,7 @@ int main(int argc, char **argv)
     const auto config = tools::load(argv[1]);
     const auto settings = config["serial"];
     const bool receive_only = rm_drone::get(settings, "test_receive_only", false);
-    io::Serial serial(tools::read<std::string>(settings, "device"),
-      tools::read<int>(settings, "baud"));
+    io::Serial serial(settings);
 
     tools::Telemetry telemetry(rm_drone::get(config, "debug", false), "serial_test");
     std::size_t received = 0;

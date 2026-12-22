@@ -15,30 +15,7 @@ namespace rm_drone
 namespace
 {
 
-bool readTransform(const YAML::Node & storage, const char * key, Eigen::Isometry3d & out)
-{
-  const auto matrix = readCalibrationMatrix(storage[key], 4);
-  if (matrix.rows != 4 || matrix.cols != 4 || !cv::checkRange(matrix)) {return false;}
-  if (matrix.at<double>(3, 0) != 0.0 || matrix.at<double>(3, 1) != 0.0 ||
-    matrix.at<double>(3, 2) != 0.0 || matrix.at<double>(3, 3) != 1.0) {return false;}
-  Eigen::Matrix3d rotation;
-  for (int row = 0; row < 3; ++row) {
-    for (int col = 0; col < 3; ++col) {rotation(row, col) = matrix.at<double>(row, col);}
-  }
-  const Eigen::Matrix3d should_be_identity = rotation.transpose() * rotation;
-  if ((should_be_identity - Eigen::Matrix3d::Identity()).norm() > 1e-3 ||
-    std::abs(rotation.determinant() - 1.0) > 1e-3) {
-    return false;
-  }
-  out = Eigen::Isometry3d::Identity();
-  out.linear() = rotation;
-  out.translation() = Eigen::Vector3d(matrix.at<double>(0, 3), matrix.at<double>(1, 3), matrix.at<double>(2, 3));
-  return out.matrix().allFinite();
-}
-
-}  // namespace
-
-cv::Mat readCalibrationMatrix(const YAML::Node & node, int flat_rows)
+cv::Mat readCalibrationMatrix(const YAML::Node & node, int flat_rows = 1)
 {
   if (!node || (node.IsSequence() && node.size() == 0)) return {};
   if (node.IsSequence()) {
@@ -75,48 +52,55 @@ cv::Mat readCalibrationMatrix(const YAML::Node & node, int flat_rows)
   return cv::Mat(rows, cols, CV_64F, data.data()).clone();
 }
 
-bool loadCameraCalibration(const std::string & path, CameraCalibration & calibration, std::string * error)
+bool readTransform(const YAML::Node & storage, const char * key, Eigen::Isometry3d & out)
 {
-  const auto fail = [&](const std::string & message) {
-      if (error) {*error = message;}
-      return false;
-    };
-  try {
-    const auto storage = configSection(YAML::LoadFile(path), "camera");
-    if (tools::read<std::string>(storage, "camera_model") != "pinhole" ||
-        tools::read<std::string>(storage, "distortion_model") != "radtan") {
-      return fail("Expected camera model pinhole/radtan");
-    }
-    calibration.width = get(storage, "image_width", 0);
-    calibration.height = get(storage, "image_height", 0);
-    auto intrinsics = readCalibrationMatrix(storage["camera_matrix"], 3);
-    auto distortion = readCalibrationMatrix(storage["distortion_coefficients"]);
-    if (calibration.width <= 0 || calibration.height <= 0) {
-      return fail("camera calibration requires positive image_width/image_height");
-    }
-    if (intrinsics.rows != 3 || intrinsics.cols != 3 || intrinsics.channels() != 1 ||
-      !cv::checkRange(intrinsics)) {
-      return fail("camera_matrix must be a finite 3x3 matrix");
-    }
-    intrinsics.convertTo(intrinsics, CV_64F);
-    if (intrinsics.at<double>(0, 0) <= 0.0 || intrinsics.at<double>(1, 1) <= 0.0) {
-      return fail("camera_matrix requires positive fx and fy");
-    }
-    if (distortion.empty() || distortion.total() != 4 || !cv::checkRange(distortion)) {
-      return fail("distortion_coefficients must be finite");
-    }
-    distortion.convertTo(distortion, CV_64F);
-    calibration.intrinsics = intrinsics;
-    calibration.distortion = distortion;
-
-    calibration.has_body_from_camera = readTransform(storage, "T_body_from_camera", calibration.body_from_camera);
-    if (!calibration.has_body_from_camera) {
-      return fail("T_body_from_camera must be a finite rigid 4x4 transform");
-    }
-    return true;
-  } catch (const std::exception & error) {
-    return fail(error.what());
+  const auto matrix = readCalibrationMatrix(storage[key], 4);
+  if (matrix.rows != 4 || matrix.cols != 4 || !cv::checkRange(matrix)) {return false;}
+  if (matrix.at<double>(3, 0) != 0.0 || matrix.at<double>(3, 1) != 0.0 ||
+    matrix.at<double>(3, 2) != 0.0 || matrix.at<double>(3, 3) != 1.0) {return false;}
+  Eigen::Matrix3d rotation;
+  for (int row = 0; row < 3; ++row) {
+    for (int col = 0; col < 3; ++col) {rotation(row, col) = matrix.at<double>(row, col);}
   }
+  const Eigen::Matrix3d should_be_identity = rotation.transpose() * rotation;
+  if ((should_be_identity - Eigen::Matrix3d::Identity()).norm() > 1e-3 ||
+    std::abs(rotation.determinant() - 1.0) > 1e-3) {
+    return false;
+  }
+  out = Eigen::Isometry3d::Identity();
+  out.linear() = rotation;
+  out.translation() = Eigen::Vector3d(matrix.at<double>(0, 3), matrix.at<double>(1, 3), matrix.at<double>(2, 3));
+  return out.matrix().allFinite();
+}
+
+}  // namespace
+
+CameraCalibration loadCameraCalibration(const YAML::Node &config)
+{
+  const auto storage = configSection(config, "camera");
+  if (tools::read<std::string>(storage, "camera_model") != "pinhole" ||
+      tools::read<std::string>(storage, "distortion_model") != "radtan")
+    throw std::invalid_argument("Expected camera model pinhole/radtan");
+
+  CameraCalibration cal;
+  cal.width = tools::read<int>(storage, "image_width");
+  cal.height = tools::read<int>(storage, "image_height");
+  if (cal.width <= 0 || cal.height <= 0)
+    throw std::invalid_argument("camera calibration requires positive image_width/image_height");
+
+  cal.intrinsics = readCalibrationMatrix(storage["camera_matrix"], 3);
+  const auto &k = cal.intrinsics;
+  if (k.rows != 3 || k.cols != 3 || k.channels() != 1 || !cv::checkRange(k))
+    throw std::invalid_argument("camera_matrix must be a finite 3x3 matrix");
+  if (k.at<double>(0, 0) <= 0.0 || k.at<double>(1, 1) <= 0.0)
+    throw std::invalid_argument("camera_matrix requires positive fx and fy");
+
+  cal.distortion = readCalibrationMatrix(storage["distortion_coefficients"]);
+  if (cal.distortion.total() != 4 || !cv::checkRange(cal.distortion))
+    throw std::invalid_argument("distortion_coefficients must contain four finite values");
+  if (!readTransform(storage, "T_body_from_camera", cal.body_from_camera))
+    throw std::invalid_argument("T_body_from_camera must be a finite rigid 4x4 transform");
+  return cal;
 }
 
 }  // namespace rm_drone

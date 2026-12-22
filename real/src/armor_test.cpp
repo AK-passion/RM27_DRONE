@@ -1,110 +1,114 @@
-// 独立装甲板观测：只采集图像、识别和显示，不连接飞控。
+// 固定机库装甲板引导。Linux 下启动后自动连接串口。
 #include "io/camera/camera.hpp"
+#include "io/serial/serial.hpp"
 #include "tasks/vision/detector.hpp"
 #include "tasks/vision/solver.hpp"
+#include "tasks/planning/planner.hpp"
 #include "tools/config.hpp"
+#include "tools/exiter.hpp"
+#include "tools/log_timestamp.hpp"
+#include "tools/thread_safe_queue.hpp"
 #include "tools/visual_debug.hpp"
 
+#include <atomic>
 #include <chrono>
+#include <exception>
 #include <iostream>
-#include <stdexcept>
-#include <opencv2/core/utility.hpp>
+#include <thread>
+#include <utility>
 
-const std::string keys =
-  "{help h usage ? | | 输出命令行参数说明}"
-  "{@config-path | real/configs/main.yaml | yaml 配置文件路径}";
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
 
 int main(int argc, char **argv)
-{
-  cv::CommandLineParser cli(argc, argv, keys);
-  if (cli.has("help")) { cli.printMessage(); return 0; }
-  const auto config_path = cli.get<std::string>(0);
-  if (!cli.check()) { cli.printErrors(); return 1; }
+try {
+  const auto config = tools::load(tools::config_path(argc, argv));
+  tools::Exiter exiter;
+  cv::setNumThreads(2);
+  vision::Detector detector(config);
+  vision::Solver solver(config);
+  rm_drone::Planner planner(config);
+  io::Camera camera(config["camera"], io::Camera::Output::Bgr);
+#ifdef RM_DRONE_LINUX_UART
+  io::Serial serial(config["serial"]);
+  std::cerr << tools::log_timestamp() << "UART: automatic tracking enabled\n";
+#endif
+  tools::VisualDebug debug(config, "armor_test", solver.calibration(), planner.standoff());
 
-  try {
-    const auto config = tools::load(config_path);
-    const auto camera_config = config["camera"];
-    const auto vision_config = config["vision"];
-    rm_drone::CameraCalibration calibration;
-    std::string error;
-    if (!rm_drone::loadCameraCalibration(config_path, calibration, &error))
-      throw std::invalid_argument(error);
-
-    vision::Detector detector(config_path);
-    vision::Solver solver(config_path);
-    io::Camera camera(tools::read<std::string>(camera_config, "device"),
-      calibration.width, calibration.height, tools::read<int>(camera_config, "rotation_deg"),
-      rm_drone::get(camera_config, "mjpg_fps", 0));
-    tools::Telemetry telemetry(rm_drone::get(config, "debug", false), "armor_test");
-    const double small_width = tools::read<double>(vision_config, "small_armor_bar_distance");
-    const double large_width = tools::read<double>(vision_config, "large_armor_bar_distance");
-    const double height = tools::read<double>(vision_config, "light_bar_length");
-    using Clock = std::chrono::steady_clock;
-    auto last_report = Clock::now();
-    std::size_t count = 0;
-
-    while (true) {
-      auto frame = camera.read_frame();
-      const auto start = Clock::now();
-      const auto candidates = detector.detect(frame.image);
-      const auto detections = solver.solve(candidates,
-        std::chrono::duration<double>(frame.received_at.time_since_epoch()).count());
-      const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-      ++count;
-
-      if (telemetry.enabled()) {
-        auto scene = tools::body_scene(calibration);
-        for (const auto &candidate : candidates)
-          tools::draw_corners(frame.image, candidate.corners, {0, 255, 255});
-        for (const auto &d : detections.armors) {
-          Eigen::Isometry3d camera_from_armor = Eigen::Isometry3d::Identity();
-          camera_from_armor.linear() = d.camera_rotation.toRotationMatrix();
-          camera_from_armor.translation() = d.camera_translation;
-          const auto body_from_armor = calibration.body_from_camera * camera_from_armor;
-          const double width = d.armor_type == rm_drone::ArmorType::Large ? large_width : small_width;
-          scene.push_back(tools::scene_box(body_from_armor, {width, height, 0.003},
-            {0.25, 0.25, 0.25, 0.8}));
-          // 两侧灯条用实际中心间距和高度表示，厚度仅为示意。
-          for (double x : {-width / 2, width / 2}) {
-            Eigen::Isometry3d bar = body_from_armor;
-            bar.translate(Eigen::Vector3d(x, 0, 0));
-            const std::array<double, 4> color = d.color == "red" ?
-              std::array<double, 4>{1, 0.1, 0.1, 1} : std::array<double, 4>{0.1, 0.3, 1, 1};
-            scene.push_back(tools::scene_box(bar, {0.004, height, 0.006}, color, false));
-          }
-          std::vector<cv::Point2f> corners;
-          for (int i = 0; i < 4; ++i) corners.emplace_back(d.corners[2*i], d.corners[2*i+1]);
-          tools::draw_corners(frame.image, corners, {0, 255, 0});
-          cv::Matx33d rotation;
-          for (int r = 0; r < 3; ++r)
-            for (int c = 0; c < 3; ++c) rotation(r,c) = camera_from_armor.linear()(r,c);
-          cv::Vec3d r_vec;
-          cv::Rodrigues(rotation, r_vec);
-          const auto t = d.camera_translation;
-          cv::drawFrameAxes(frame.image, calibration.intrinsics, calibration.distortion,
-            r_vec, cv::Vec3d(t.x(), t.y(), t.z()), static_cast<float>(height));
-        }
-        telemetry.publish(frame.image, {{"candidates", static_cast<double>(candidates.size())},
-          {"valid_poses", static_cast<double>(detections.armors.size())}, {"processing_ms", ms}});
-        telemetry.publish_scene(scene);
+  // 视觉线程只提交观测。无效帧也要入队，避免丢失目标后继续执行旧轨迹。
+  tools::ThreadSafeQueue<rm_drone::Observation> observations(8);
+  std::atomic<bool> stop{false};
+  std::thread vision_thread([&] {
+    try {
+      while (!stop) {
+        auto frame = camera.try_read_frame(10ms);  // 到帧即唤醒，停流时也能响应退出
+        if (!frame) continue;
+        const auto begin = Clock::now();
+        auto candidates = detector.detect(frame->image);
+        auto result = solver.solve_panel(std::move(candidates), frame->received_at);
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+        observations.push(result.observation);
+        debug.publish(std::move(frame->image), std::move(result), ms);
       }
-
-      const auto now = Clock::now();
-      const double seconds = std::chrono::duration<double>(now - last_report).count();
-      if (seconds >= 1) {
-        std::cout << "FPS=" << count / seconds << " candidates=" << candidates.size()
-                  << " poses=" << detections.armors.size() << " processing_ms=" << ms << std::endl;
-        for (const auto &d : detections.armors) {
-          const Eigen::Vector3d p = calibration.body_from_camera * d.camera_translation;
-          std::cout << "body FRD xyz (m): " << p.transpose()
-                    << " reprojection_px=" << d.reprojection_error << '\n';
-        }
-        last_report = now;
-        count = 0;
-      }
+    } catch (...) {
+      observations.close(std::current_exception());
     }
-  } catch (const std::exception &e) {
-    std::cerr << "armor_test: " << e.what() << '\n';
-    return 1;
+  });
+
+  rm_drone::Observation target;
+  std::exception_ptr failure;
+  auto tick = Clock::now();
+  try {
+    while (!exiter.exit()) {
+      // 同轮出现无效帧就撤销本轮控制，仍保留最新观测供下一轮使用。
+      bool lost = false;
+      while (auto obs = observations.pop_for(0ms)) {
+        lost |= !obs->valid();
+        target = std::move(*obs);
+      }
+#ifdef RM_DRONE_LINUX_UART
+      const auto state = serial.state();
+#else
+      rm_drone::FlightState state;  // 无串口平台仅按静止、水平朝北预览
+      state.received = target.captured;
+      state.valid = true;
+#endif
+      const auto now = Clock::now();
+      if (lost) planner.reset();
+      else planner.update(target, state, now, tick);
+
+      const auto packet = io::make_packet(planner.sample(now));
+#ifdef RM_DRONE_LINUX_UART
+      serial.send(packet);
+      io::log_command(packet, true);
+#else
+      io::log_command(packet, false);
+#endif
+      debug.publish(state, planner.trajectory());
+
+      // 50 Hz 采样发送，超时不追发。10 Hz 重规划由 Planner 管理。
+      tick += 20ms;
+      if (tick < Clock::now()) tick = Clock::now() + 20ms;
+      std::this_thread::sleep_until(tick);
+    }
+  } catch (...) {
+    failure = std::current_exception();
   }
+
+  stop = true;
+  vision_thread.join();
+#ifdef RM_DRONE_LINUX_UART
+  try {
+    const io::TxPacket end{0, 0, 0, 0, 0};
+    serial.send(end);
+    io::log_command(end, true);
+  } catch (...) {
+    if (!failure) failure = std::current_exception();
+  }
+#endif
+  if (failure) std::rethrow_exception(failure);
+  return 0;
+} catch (const std::exception &e) {
+  std::cerr << tools::log_timestamp() << "armor_test: " << e.what() << '\n';
+  return 1;
 }

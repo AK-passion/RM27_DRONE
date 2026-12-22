@@ -24,19 +24,13 @@ int main(int argc, char **argv)
 
   try {
     const auto config = tools::load(config_path);
-    const auto camera_config = config["camera"];
-    rm_drone::CameraCalibration calibration;
-    std::string error;
-    if (!rm_drone::loadCameraCalibration(config_path, calibration, &error))
-      throw std::invalid_argument(error);
+    const auto calibration = rm_drone::loadCameraCalibration(config);
     auto marker = landing::loadMarkerConfig(config);
     marker.limits.require_front = false;  // 独立观测保持原有距离和重投影检查。
     const int id = marker.id;
     const float side = marker.side_m;
 
-    io::Camera camera(tools::read<std::string>(camera_config, "device"),
-      calibration.width, calibration.height, tools::read<int>(camera_config, "rotation_deg"),
-      rm_drone::get(camera_config, "mjpg_fps", 0));
+    io::Camera camera(config["camera"]);
     tools::Telemetry telemetry(rm_drone::get(config, "debug", false), "aruco_test");
     using Clock = std::chrono::steady_clock;
     auto last_report = Clock::now();

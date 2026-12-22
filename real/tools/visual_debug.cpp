@@ -1,6 +1,8 @@
 #include "tools/visual_debug.hpp"
+#include "tools/config.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace tools {
 namespace {
@@ -8,64 +10,22 @@ using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 using rm_drone::CameraCalibration;
 
-// 复用跟踪已经验收的位姿。坐标轴从码中心出发，红 X、绿 Y、蓝 Z。
-void publishMarker(Telemetry &telemetry, const CameraCalibration &cal,
-                   VisualDebug::Frame &frame, int id, float side)
-{
-  auto &image = frame.image;
-  const auto &obs = frame.marker;
-  // 仅预览帧转成三通道，以便在灰度背景上绘制彩色坐标轴和诊断信息。
-  if (image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
-  std::optional<Telemetry::Pose> pose;
-  const double age_ms = std::chrono::duration<double, std::milli>(Clock::now() - frame.captured).count();
-  std::string quality = "side -- px   reproj -- px";
-  if (obs && obs->corners.size() == 4) {
-    // 取四条边的平均像素长度，使用原始采集分辨率。
-    quality = cv::format("side %.1f px   reproj %.2f px",
-      obs->side_px, obs->reprojection_error);
-    // 绿色表示位姿通过筛选，黄色表示识别到指定 ID 但位姿未通过筛选。
-    const bool valid = frame.frd_from_marker.has_value();
-    const cv::Scalar color = valid ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 255, 255);
-    draw_corners(image, obs->corners, color);
-    cv::putText(image, "ID " + std::to_string(id), obs->corners.front(),
-      cv::FONT_HERSHEY_SIMPLEX, 0.6, color, 2);
-    if (valid) {
-      cv::drawFrameAxes(image, cal.intrinsics, cal.distortion, obs->r_vec, obs->t_vec, side / 2);
-      const auto marker = scene_box(*frame.frd_from_marker, {side, side, 0.002}, {0.9,0.9,0.9,1});
-      const auto time = std::chrono::duration<double>(frame.captured.time_since_epoch()).count();
-      // 发布码中心在 FRD 中的位置、码系到 FRD 的四元数。末尾 false 表示没有速度观测。
-      pose = Telemetry::Pose{time, marker.position_m, {}, marker.orientation_wxyz, false};
-      const auto &p = marker.position_m;
-      cv::putText(image, cv::format("FRD (m) %.2f  %.2f  %.2f", p[0], p[1], p[2]),
-        {8, image.rows - 12}, cv::FONT_HERSHEY_SIMPLEX, 0.6, color, 2);
-    }
-  }
-  const cv::Scalar text_color = frame.frd_from_marker ? cv::Scalar(0,255,0) : cv::Scalar(0,190,255);
-  const auto label = [&](int y, const std::string &text) {
-    cv::putText(image, text, {8, y}, cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar::all(0), 3);
-    cv::putText(image, text, {8, y}, cv::FONT_HERSHEY_SIMPLEX, 0.55, text_color, 1, cv::LINE_AA);
-  };
-  label(22, cv::format("%s   target ID %d", frame.status.c_str(), id));
-  label(44, quality);
-  label(66, cv::format("detect %.1f ms   age %.1f ms", frame.detect_ms, age_ms));
-  // detected 只表示取得检测结果。位姿是否可用看 /metrics 的 pose_valid。
-  telemetry.publish(image, {{"target_id", double(id)}, {"detected", obs ? 1.0 : 0.0}}, pose, true);
-}
-
 // 只在预览线程维护显示缓存，不将过期位姿传回规划线程。
 struct ScenePreview
 {
   Clock::time_point next{}, last_seen{};
   std::optional<Eigen::Isometry3d> marker;
   bool detected = false;
+  double width{}, height{};
   std::optional<Eigen::Isometry3d> pending_frd;
 
   void publish(Telemetry &telemetry, const CameraCalibration &cal,
-               const VisualDebug::Scene &state, double side, double standoff)
+               const std::optional<Eigen::Quaterniond> &attitude,
+               const std::optional<rm_drone::Trajectory> &plan, double standoff)
   {
     const auto now = Clock::now();
     next = std::max(next + 66667us, now);
-    if (!state.attitude) {
+    if (!attitude) {
       marker.reset();
       pending_frd.reset();
       telemetry.publish_scene({}, "enu");
@@ -75,7 +35,7 @@ struct ScenePreview
     // 仅转换显示的世界坐标轴：东、北、上 = 东、北、负下。机体轴保持 FRD。
     Eigen::Isometry3d enu_from_ned = Eigen::Isometry3d::Identity();
     enu_from_ned.linear() << 0, 1, 0, 1, 0, 0, 0, 0, -1;
-    const Eigen::Isometry3d enu_from_body = enu_from_ned * *state.attitude;
+    const Eigen::Isometry3d enu_from_body = enu_from_ned * *attitude;
     // 只在新观测到达后转换一次，丢码后不让旧模型随飞机转动。
     if (pending_frd) {
       marker = enu_from_body * *pending_frd;
@@ -84,7 +44,7 @@ struct ScenePreview
     auto scene = body_scene(cal, enu_from_body);
     const bool fresh = marker && detected && now - last_seen <= 200ms;
     if (marker && now - last_seen <= 500ms) {
-      auto box = scene_box(*marker, {side, side, 0.002}, {0.95, 0.95, 0.95, 1});
+      auto box = scene_box(*marker, {width, height, 0.002}, {0.95, 0.95, 0.95, 1});
       if (!fresh) {
         box.color_rgba = {0.5, 0.5, 0.5, 0.6};
         box.axes = false;
@@ -98,11 +58,10 @@ struct ScenePreview
     }
     // 只画仍有效的计划。轨迹已经是 NED 位移，不再乘一次机体姿态。
     Telemetry::ScenePath path;
-    if (fresh && state.path_ned) {
-      const auto points = state.path_ned();
-      path.reserve(points.size());
-      for (const auto &p : points) {
-        const Eigen::Vector3d point = enu_from_ned * p;
+    if (fresh && plan) {
+      path.reserve(41);
+      for (int i = 0; i <= 40; ++i) {
+        const Eigen::Vector3d point = enu_from_ned * plan->sample(plan->duration() * i / 40.0).position;
         path.push_back({point.x(), point.y(), point.z()});
       }
     }
@@ -111,30 +70,117 @@ struct ScenePreview
 };
 }  // namespace
 
-void VisualDebug::run(Telemetry &telemetry, const CameraCalibration &cal,
-                          int id, float side, double standoff, const std::atomic<bool> &stop)
+VisualDebug::VisualDebug(const YAML::Node &config, const std::string &name,
+                         const CameraCalibration &calibration, double standoff)
+  : telemetry_(rm_drone::get(config["traj_test"], "preview", rm_drone::get(config, "debug", false)), name),
+    cal_(calibration), standoff_(standoff)
+{
+  if (!telemetry_.enabled()) return;
+  worker_ = std::thread([this] {
+    try {
+      run();
+    } catch (...) {
+      failure_ = std::current_exception();
+      stop_ = true;  // 控制线程在下一次发布时接收异常并执行正常收尾
+    }
+  });
+}
+
+VisualDebug::~VisualDebug()
+{
+  stop_ = true;
+  frames_.close();
+  if (worker_.joinable()) worker_.join();
+}
+
+void VisualDebug::publish(cv::Mat image, rm_drone::Detection detection, double detect_ms)
+{
+  if (worker_.joinable()) frames_.push({std::move(image), std::move(detection), detect_ms});
+}
+
+void VisualDebug::publish(const rm_drone::FlightState &state,
+                          const std::optional<rm_drone::Trajectory> &plan)
+{
+  if (!worker_.joinable()) return;
+  if (stop_ && failure_) std::rethrow_exception(failure_);
+  Scene scene;
+  if (state.sample_timestamp_ns && state.fresh(Clock::now())) {
+    scene.attitude = state.ned_from_frd;
+    scene.trajectory = plan;
+  }
+  scenes_.push(std::move(scene));
+}
+
+void VisualDebug::publish_frame(Frame &frame)
+{
+  auto &image = frame.image;
+  const auto &d = frame.detection;
+  const auto &obs = d.observation;
+  if (image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
+  for (const auto &corners : d.rejected) draw_corners(image, corners, {0,255,255});
+
+  const double age_ms = std::chrono::duration<double, std::milli>(Clock::now() - obs.captured).count();
+  std::optional<Telemetry::Pose> pose;
+  std::string quality = "side -- px   reproj -- px";
+  const bool detected = d.corners.size() == 4;
+  if (detected) {
+    quality = cv::format("side %.1f px   reproj %.2f px",
+      cv::arcLength(d.corners, true) / 4, obs.reprojection_error_px);
+    const auto color = obs.valid() ? cv::Scalar(0,255,0) : cv::Scalar(0,255,255);
+    draw_corners(image, d.corners, color);
+    cv::putText(image, d.label, d.corners.front(), cv::FONT_HERSHEY_SIMPLEX, 0.6, color, 2);
+  }
+  if (obs.valid()) {
+    // 用同一份 FRD 位姿绘制光学坐标轴，识别线程无需构造任何显示对象。
+    const auto &body = *obs.body_from_target;
+    const Eigen::Isometry3d camera = cal_.body_from_camera.inverse() * body;
+    const Eigen::AngleAxisd aa(camera.linear());
+    const Eigen::Vector3d r = aa.angle() * aa.axis();
+    const auto t = camera.translation();
+    cv::drawFrameAxes(image, cal_.intrinsics, cal_.distortion, cv::Vec3d(r.x(), r.y(), r.z()),
+      cv::Vec3d(t.x(), t.y(), t.z()), static_cast<float>(d.height_m / 2));
+    const auto p = body.translation();
+    const Eigen::Quaterniond q(body.linear());
+    const double time = std::chrono::duration<double>(obs.captured.time_since_epoch()).count();
+    pose = Telemetry::Pose{time, {p.x(), p.y(), p.z()}, {}, {q.w(), q.x(), q.y(), q.z()}, false};
+    cv::putText(image, cv::format("FRD (m) %.2f  %.2f  %.2f", p.x(), p.y(), p.z()),
+      {8, image.rows - 12}, cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(0,255,0), 2);
+  }
+  const auto color = obs.valid() ? cv::Scalar(0,255,0) : cv::Scalar(0,190,255);
+  const auto label = [&](int y, const std::string &text) {
+    cv::putText(image, text, {8, y}, cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar::all(0), 3);
+    cv::putText(image, text, {8, y}, cv::FONT_HERSHEY_SIMPLEX, 0.55, color, 1, cv::LINE_AA);
+  };
+  label(22, d.id < 0 ? "Hangar   " + d.status : cv::format("%s   target ID %d", d.status.c_str(), d.id));
+  label(44, quality);
+  label(66, cv::format("detect %.1f ms   age %.1f ms", frame.detect_ms, age_ms));
+  telemetry_.publish(image, {{"target_id", double(d.id)}, {"detected", detected ? 1.0 : 0.0}}, pose, true);
+}
+
+void VisualDebug::run()
 {
   ScenePreview scene;
   auto next_preview = Clock::now();
-  while (!stop) {
-    auto frame = frames.pop_for(10ms);
+  while (!stop_) {
+    auto frame = frames_.pop_for(10ms);
     if (frame) {
-      scene.detected = frame->frd_from_marker.has_value();
+      const auto &d = frame->detection;
+      scene.detected = d.observation.valid();
       if (scene.detected) {
-        scene.pending_frd = frame->frd_from_marker;
-        scene.last_seen = frame->captured;
+        scene.pending_frd = d.observation.body_from_target;
+        scene.width = d.width_m;
+        scene.height = d.height_m;
+        scene.last_seen = d.observation.captured;
       }
     }
     if (Clock::now() >= scene.next) {
-      if (auto state = scenes.pop_for(0ms)) {
-        scene.publish(telemetry, cal, *state, side, standoff);
-      }
+      if (auto state = scenes_.pop_for(0ms))
+        scene.publish(telemetry_, cal_, state->attitude, state->trajectory, standoff_);
     }
     if (frame && Clock::now() >= next_preview) {
       next_preview = std::max(next_preview + 50ms, Clock::now());
-      publishMarker(telemetry, cal, *frame, id, side);
+      publish_frame(*frame);
     }
   }
 }
-
 }  // namespace tools

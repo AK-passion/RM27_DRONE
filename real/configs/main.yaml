@@ -6,10 +6,10 @@ serial:
   baud: 115200
   test_receive_only: false              # 仅影响 serial_test，true 时只接收
 
-# ArUco 跟随测试，外参统一使用 camera.T_body_from_camera。
+# traj_test 和 armor_test 共用跟随参数，外参统一使用 camera.T_body_from_camera。
 traj_test:
-  preview: true                         # 单独开启 Foxglove 码位姿预览，不改变串口控制许可
-  standoff_m: 0.30                       # 机体原点沿码面外法线的距离
+  preview: true                         # 单独开启 Foxglove 标志位姿预览，不改变串口控制许可
+  standoff_m: 0.30                       # 机体原点沿标志面外法线的距离
 
 # 五次多项式轨迹规划。离线试用初值，实机上限待电控确认。
 # XY 限制水平向量的模长，Z 限制垂直分量的绝对值。
@@ -22,28 +22,6 @@ planning:
   max_jerk_z: 3.3            # m/s³
   max_yaw_rate: 1.1          # rad/s，约 63°/s
   max_yaw_acceleration: 2.2  # rad/s²，约 126°/s²
-
-# 机库任务参数。null 由你按场地填写，距离单位是米，角度是度。
-# 机库坐标系固定。水平方向 [x, y] 从出库观察点起算。
-hangar_task:
-  takeoff_height_m: null
-  backout_distance_m: null
-  outbound_direction_xy: []
-  outbound_distance_m: null
-  outbound_hold_s: 3.0
-  diagnostic_timeout_s: 120.0  # 地面诊断总超时，单位秒
-  marker_enable_radius_m: null
-  position_tolerance_m: null
-  yaw_tolerance_deg: null
-  # 此处 odom 指机库固定系，项目局部系另行对齐。
-  # 标记中心在机库系中的 XYZ，单位为米。
-  T_aruco2odom: [-1.0, 0.0, 1.0]
-  # 将标记系向量转到机库系。标记 +X、+Y、+Z 分别指向机库 +Y、+Z、+X。
-  R_arcuo2odom:
-    - [0.0, 0.0, 1.0]
-    - [1.0, 0.0, 0.0]
-    - [0.0, 1.0, 0.0]
-
 
 # 相机设备、分辨率与墙码诊断标定。
 camera:
@@ -97,7 +75,6 @@ strike:
   target_normal_alpha: 0.25
   target_max_reprojection_error: 3.0
 
-# 以下是仍有对应源码、尚未接到当前可执行入口的模块参数。
 # 视觉检测与墙码观测模块参数，包括模型、筛选阈值和墙码尺寸。
 vision:
   use_traditional: true  # true: 传统 CV，false: YOLO
@@ -130,7 +107,6 @@ vision:
   landing_dictionary_id: 0      # cv::aruco::DICT_4X4_50
   landing_marker_id: 0
   landing_marker_side_m: 0.10  # ArUco 黑色外框边长，单位 m，不含白边
-  landing_marker_offset_m: [0.0, 0.0, 0.0]
   landing_min_distance: 0.12
   landing_max_distance: 4.0
   landing_max_reprojection_error: 3.0

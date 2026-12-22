@@ -31,7 +31,7 @@ endif()
 # ---------------------------------------------------------------------------
 # Core non-ROS modules. Include root is real/ so headers use "tasks/...".
 # ---------------------------------------------------------------------------
-add_library(rm_planning STATIC tasks/planning/trajectory.cpp)
+add_library(rm_planning STATIC tasks/planning/trajectory.cpp tasks/planning/planner.cpp)
 target_include_directories(rm_planning PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(rm_planning PUBLIC Eigen3::Eigen yaml-cpp)
 
@@ -40,17 +40,19 @@ add_executable(calibrate_camera calibration/calibrate_camera.cpp)
 target_include_directories(calibrate_camera PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(calibrate_camera PRIVATE yaml-cpp ${OpenCV_LIBS})
 
+# 两条视觉链路共用标定读取，彼此独立。
+add_library(rm_calibration STATIC tools/camera_calibration.cpp)
+target_include_directories(rm_calibration PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(rm_calibration PUBLIC ${OpenCV_LIBS} Eigen3::Eigen yaml-cpp)
+
 add_library(rm_marker STATIC tasks/localization/marker.cpp)
-target_include_directories(rm_marker PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(rm_marker PUBLIC ${OpenCV_LIBS} Eigen3::Eigen yaml-cpp)
+target_link_libraries(rm_marker PUBLIC rm_calibration)
 
 add_library(rm_vision STATIC
   tasks/vision/yolo.cpp
   tasks/vision/detector.cpp
-  tasks/vision/solver.cpp
-  tools/camera_calibration.cpp)
-target_include_directories(rm_vision PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(rm_vision PUBLIC Eigen3::Eigen yaml-cpp rm_marker ${OpenCV_LIBS})
+  tasks/vision/solver.cpp)
+target_link_libraries(rm_vision PUBLIC rm_calibration)
 if(RM_ENABLE_OPENVINO)
   find_package(OpenVINO QUIET COMPONENTS Runtime)
   if(OpenVINO_FOUND)
@@ -69,52 +71,50 @@ add_library(rm_strike STATIC
 target_include_directories(rm_strike PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(rm_strike PUBLIC rm_vision yaml-cpp)
 
-# ---------------------------------------------------------------------------
-# Hardware diagnostics kept from the existing real/ tooling.
-# ---------------------------------------------------------------------------
-add_executable(drone
-  src/main.cpp
-  src/diagnostics.cpp
-  io/camera/camera.cpp)
-target_include_directories(drone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(drone PRIVATE rm_vision rm_strike rm_telemetry Threads::Threads)
-
 add_library(rm_visual_debug STATIC tools/visual_debug.cpp)
-target_link_libraries(rm_visual_debug PUBLIC rm_telemetry Eigen3::Eigen yaml-cpp Threads::Threads)
+target_link_libraries(rm_visual_debug PUBLIC rm_telemetry rm_planning Threads::Threads)
 
-add_executable(traj_test src/traj_test.cpp io/camera/camera.cpp tools/camera_calibration.cpp)
-target_link_libraries(traj_test PRIVATE rm_marker rm_planning rm_visual_debug)
-install(TARGETS traj_test RUNTIME DESTINATION bin)
+# 每种驱动只编译一次。独立视觉程序不链接串口。
+add_library(rm_camera STATIC io/camera/camera.cpp)
+target_include_directories(rm_camera PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(rm_camera PUBLIC yaml-cpp Threads::Threads ${OpenCV_LIBS})
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_sources(traj_test PRIVATE io/serial/serial.cpp)
-  target_compile_definitions(traj_test PRIVATE RM_DRONE_LINUX_UART)
-  add_executable(capture calibration/capture.cpp io/camera/camera.cpp)
-  target_include_directories(capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-  target_link_libraries(capture PRIVATE rm_telemetry yaml-cpp Threads::Threads ${OpenCV_LIBS})
-  install(TARGETS capture RUNTIME DESTINATION bin)
-
-  target_sources(drone PRIVATE io/serial/serial.cpp)
-  target_compile_definitions(drone PRIVATE RM_DRONE_LINUX_UART)
-  add_executable(camera_test src/camera_test.cpp io/camera/camera.cpp)
-  target_include_directories(camera_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-  target_link_libraries(camera_test PRIVATE rm_telemetry yaml-cpp Threads::Threads ${OpenCV_LIBS})
-  install(TARGETS camera_test RUNTIME DESTINATION bin)
-
-  # 独立视觉观测，不链接 Serial。
-  foreach(visual_test armor_test aruco_test)
-    add_executable(${visual_test} src/${visual_test}.cpp io/camera/camera.cpp)
-    target_link_libraries(${visual_test} PRIVATE rm_vision rm_visual_debug)
-    install(TARGETS ${visual_test} RUNTIME DESTINATION bin)
-  endforeach()
-
-  add_executable(serial_test src/serial_test.cpp io/serial/serial.cpp)
-  target_include_directories(serial_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-  target_link_libraries(serial_test PRIVATE rm_telemetry yaml-cpp Threads::Threads ${OpenCV_LIBS})
-  install(TARGETS serial_test RUNTIME DESTINATION bin)
+  add_library(rm_serial STATIC io/serial/serial.cpp)
+  target_include_directories(rm_serial PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(rm_serial PUBLIC Eigen3::Eigen yaml-cpp Threads::Threads)
 endif()
 
-install(TARGETS drone calibrate_camera rm_planning rm_vision rm_marker rm_strike
+add_executable(traj_test src/traj_test.cpp)
+target_link_libraries(traj_test PRIVATE rm_marker)
+add_executable(armor_test src/armor_test.cpp)
+target_link_libraries(armor_test PRIVATE rm_vision)
+foreach(app traj_test armor_test)
+  target_link_libraries(${app} PRIVATE rm_camera rm_planning rm_visual_debug)
+  if(TARGET rm_serial)
+    target_link_libraries(${app} PRIVATE rm_serial)
+    target_compile_definitions(${app} PRIVATE RM_DRONE_LINUX_UART)
+  endif()
+endforeach()
+install(TARGETS traj_test armor_test RUNTIME DESTINATION bin)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(capture calibration/capture.cpp)
+  target_link_libraries(capture PRIVATE rm_camera rm_telemetry)
+
+  add_executable(camera_test src/camera_test.cpp)
+  target_link_libraries(camera_test PRIVATE rm_camera rm_telemetry)
+
+  add_executable(aruco_test src/aruco_test.cpp)
+  target_link_libraries(aruco_test PRIVATE rm_camera rm_marker rm_visual_debug)
+
+  add_executable(serial_test src/serial_test.cpp)
+  target_link_libraries(serial_test PRIVATE rm_serial rm_telemetry)
+
+  install(TARGETS capture camera_test aruco_test serial_test RUNTIME DESTINATION bin)
+endif()
+
+install(TARGETS calibrate_camera rm_planning rm_calibration rm_vision rm_marker rm_strike
   RUNTIME DESTINATION bin
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib)

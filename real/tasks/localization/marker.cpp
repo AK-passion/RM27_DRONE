@@ -6,6 +6,7 @@
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 #include <opencv2/aruco.hpp>
 #include <opencv2/calib3d.hpp>
@@ -43,6 +44,33 @@ MarkerConfig loadMarkerConfig(const YAML::Node &config)
       !std::isfinite(l.max_distance_m) || !std::isfinite(l.max_error_px))
     throw std::invalid_argument("Invalid marker size or observation limits");
   return marker;
+}
+
+MarkerDetector::MarkerDetector(const std::string &path)
+  : MarkerDetector(tools::load(path)) {}
+
+MarkerDetector::MarkerDetector(const YAML::Node &config)
+  : marker_(loadMarkerConfig(config)), cal_(rm_drone::loadCameraCalibration(config)) {}
+
+rm_drone::Detection MarkerDetector::detect(const cv::Mat &image, rm_drone::TimePoint captured) const
+{
+  rm_drone::Detection result;
+  result.observation.captured = captured;
+  result.id = marker_.id;
+  const char *status = "NO_MARKER";
+  auto marker = detect_marker(image, cal_.intrinsics, cal_.distortion, marker_.dictionary,
+    marker_.id, marker_.side_m, cv::SOLVEPNP_ITERATIVE, &status);
+  if (marker) {
+    result.observation.distance_m = marker->distance_m;
+    result.observation.reprojection_error_px = marker->reprojection_error;
+    if (marker->valid(marker_.limits, &status))
+      result.observation.body_from_target = marker->body_from_marker(cal_.body_from_camera);
+    result.corners = std::move(marker->corners);
+    result.width_m = result.height_m = marker_.side_m;
+    result.label = "ID " + std::to_string(marker_.id);
+  }
+  result.status = status;
+  return result;
 }
 
 bool MarkerObservation::valid(const MarkerLimits &limits, const char **status) const
@@ -119,15 +147,6 @@ std::optional<MarkerObservation> detect_marker(
   if (!std::isfinite(observation.reprojection_error)) {return std::nullopt;}
   if (status) {*status = "OK";}
   return observation;
-}
-
-std::optional<MarkerPose> estimate_marker_pose(
-  const cv::Mat &image, const cv::Mat &intrinsics, const cv::Mat &distortion,
-  int dictionary, int marker_id, float side_m)
-{
-  const auto observation = detect_marker(image, intrinsics, distortion, dictionary, marker_id, side_m);
-  if (!observation) {return std::nullopt;}
-  return MarkerPose{observation->r_vec, observation->t_vec};
 }
 
 }  // namespace landing

@@ -1,17 +1,19 @@
 #include "tasks/vision/solver.hpp"
 #include "tools/config.hpp"
 #include <cmath>
+#include <utility>
 #include <stdexcept>
 #include <opencv2/calib3d.hpp>
 
 namespace vision {
 using namespace rm_drone;
 Solver::Solver(const std::string &config_path)
+  : Solver(tools::load(config_path)) {}
+
+Solver::Solver(const YAML::Node &root)
+  : calibration_(loadCameraCalibration(root))
 {
-  std::string error;
-  if (!loadCameraCalibration(config_path, calibration_, &error))
-    throw std::invalid_argument(error);
-  const auto node = tools::load(config_path)["vision"];
+  const auto node = root["vision"];
   small_width_ = tools::read<double>(node, "small_armor_bar_distance");
   large_width_ = tools::read<double>(node, "large_armor_bar_distance");
   height_ = tools::read<double>(node, "light_bar_length");
@@ -80,4 +82,45 @@ ArmorDetectionArray Solver::solve(const std::vector<Armor> &armors, double stamp
   }
   return out;
 }
+
+Detection Solver::solve_panel(std::vector<Armor> candidates, TimePoint captured) const
+{
+  Detection result;
+  result.observation.captured = captured;
+  if (candidates.size() != 1) {
+    result.status = candidates.empty() ? "NO_PANEL" : "MULTIPLE_PANELS";
+    for (auto &candidate : candidates) result.rejected.push_back(std::move(candidate.corners));
+    return result;
+  }
+
+  const auto stamp = std::chrono::duration<double>(captured.time_since_epoch()).count();
+  const auto poses = solve(candidates, stamp);
+  if (poses.armors.size() != 1) {
+    result.status = "PNP_REJECT";
+    result.rejected.push_back(std::move(candidates.front().corners));
+    return result;
+  }
+  const auto &d = poses.armors.front();
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  // IPPE 的局部 Y 向下、Z 指入板面。绕局部 X 转半圈，与机库 ArUco 外法线一致。
+  pose.linear() = d.camera_rotation.toRotationMatrix();
+  pose.linear().rightCols<2>() *= -1;
+  pose.translation() = d.camera_translation;
+  if (!pose.matrix().allFinite() || !(pose.linear().col(2).dot(pose.translation()) < 0)) {
+    result.status = "NORMAL_REJECT";
+    return result;
+  }
+
+  result.observation.body_from_target = calibration_.body_from_camera * pose;
+  result.observation.distance_m = d.distance;
+  result.observation.reprojection_error_px = d.reprojection_error;
+  const bool large = d.armor_type == ArmorType::Large;
+  result.width_m = large ? large_width_ : small_width_;
+  result.height_m = height_;
+  result.corners = std::move(candidates.front().corners);
+  result.label = d.color + (large ? " large" : " small");
+  result.status = "OK";
+  return result;
+}
+
 }  // namespace vision

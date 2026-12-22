@@ -25,17 +25,4 @@ inline double wrapPi(double a)
   return a;
 }
 
-inline bool finiteVec(const Vec3 & v) {return v.allFinite();}
-
-inline bool finiteQuat(const Quat & q)
-{
-  return std::isfinite(q.w()) && q.coeffs().allFinite() && std::abs(q.norm() - 1.0) < 1e-2;
-}
-
-inline bool finiteOdom(const OdometrySample & odom)
-{
-  return finiteVec(odom.position) && finiteVec(odom.body_linear_velocity) &&
-         finiteQuat(odom.orientation) && std::isfinite(odom.stamp_s);
-}
-
 }  // namespace rm_drone

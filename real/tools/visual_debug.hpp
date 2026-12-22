@@ -5,7 +5,10 @@
 #include "tools/thread_safe_queue.hpp"
 #include <atomic>
 #include <chrono>
-#include <functional>
+#include <exception>
+#include <thread>
+#include "tasks/planning/trajectory.hpp"
+#include "tools/vision_types.hpp"
 #include <optional>
 #include <string>
 #include <vector>
@@ -52,35 +55,36 @@ inline std::vector<Telemetry::SceneBox> body_scene(const rm_drone::CameraCalibra
   return scene;
 }
 
-// 检测和控制线程各自投递最新快照。只有预览线程调用 run 和发布 Foxglove 数据。
-struct VisualDebug {
-  struct Marker {
-    std::vector<cv::Point2f> corners;
-    cv::Vec3d r_vec, t_vec;  // 相机光学系，供坐标轴投影
-    double reprojection_error;
-    double side_px;
-  };
+// 视觉和控制线程分别发布快照。预览线程独占 Foxglove，慢帧只保留最新一份。
+class VisualDebug {
+ public:
+  VisualDebug(const YAML::Node &config, const std::string &name,
+              const rm_drone::CameraCalibration &calibration, double standoff);
+  ~VisualDebug();
+  void publish(cv::Mat image, rm_drone::Detection detection, double detect_ms);
+  void publish(const rm_drone::FlightState &state, const std::optional<rm_drone::Trajectory> &plan);
 
+ private:
   struct Frame {
     cv::Mat image;
-    std::optional<Marker> marker;
-    std::chrono::steady_clock::time_point captured;
-    std::optional<Eigen::Isometry3d> frd_from_marker;
-    std::string status;
+    rm_drone::Detection detection;
     double detect_ms;
   };
-
   struct Scene {
-    std::optional<Eigen::Quaterniond> attitude;  // FRD → NED，缺失时清空场景
-    // 由预览线程按需获取 NED 位移点，回调应持有自己的数据副本。
-    std::function<std::vector<Eigen::Vector3d>()> path_ned;
+    std::optional<Eigen::Quaterniond> attitude;
+    std::optional<rm_drone::Trajectory> trajectory;
   };
 
-  ThreadSafeQueue<Frame> frames{1};
-  ThreadSafeQueue<Scene> scenes{1};
-
-  void run(Telemetry &telemetry, const rm_drone::CameraCalibration &cal,
-           int id, float side, double standoff, const std::atomic<bool> &stop);
+  void run();
+  void publish_frame(Frame &frame);
+  Telemetry telemetry_;
+  rm_drone::CameraCalibration cal_;
+  double standoff_;
+  ThreadSafeQueue<Frame> frames_{1};
+  ThreadSafeQueue<Scene> scenes_{1};
+  std::atomic<bool> stop_{false};
+  std::exception_ptr failure_;
+  std::thread worker_;
 };
 
 }  // namespace tools

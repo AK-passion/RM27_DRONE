@@ -29,18 +29,9 @@ class Telemetry {
   ~Telemetry();
   bool enabled() const;
 
-  // 输入三维向量和 wxyz 四元数。
-  template<class Vector, class Quaternion>
-  static Pose make_pose(double t, const Vector &p, const Vector &v, const Quaternion &q)
-  {
-    return {t, {p.x(), p.y(), p.z()}, {v.x(), v.y(), v.z()},
-      {q.w(), q.x(), q.y(), q.z()}};
-  }
-
   // 图像、具名数值、位姿均可缺省；force 用于立即发布状态变化。
   void publish(const cv::Mat &image = {}, Fields fields = {},
                const std::optional<Pose> &pose = std::nullopt, bool force = false);
-
 
   // 只读三维示意：位置、姿态、尺寸、RGBA，全部以指定固定坐标系表达。
   struct SceneBox {
