@@ -8,7 +8,6 @@
 #include "tools/thread_safe_queue.hpp"
 #include "tools/visual_debug.hpp"
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -18,6 +17,7 @@
 #include <iostream>
 #include <optional>
 #include <thread>
+#include <vector>
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -56,48 +56,6 @@ struct Observation
   // 码系随实物旋转。frd_from_marker 将码系中的点变换到机体系（前、右、下）。
   std::optional<Eigen::Isometry3d> frd_from_marker;
 };
-
-// 复用跟踪已经验收的位姿。坐标轴从码中心出发，红 X、绿 Y、蓝 Z。
-void publishMarker(tools::Telemetry &telemetry, cv::Mat &image, const CameraCalibration &cal,
-                   const std::optional<landing::MarkerObservation> &obs,
-                   const Observation &result, int id, float side,
-                   const char *status, double detect_ms)
-{
-  std::optional<tools::Telemetry::Pose> pose;
-  const double age_ms = std::chrono::duration<double, std::milli>(Clock::now() - result.captured).count();
-  std::string quality = "side -- px   reproj -- px";
-  if (obs) {
-    // 取四条边的平均像素长度，使用原始采集分辨率。
-    quality = cv::format("side %.1f px   reproj %.2f px",
-      cv::arcLength(obs->corners, true) / 4, obs->reprojection_error);
-    // 绿色表示位姿通过筛选，黄色表示识别到指定 ID 但位姿未通过筛选。
-    const bool valid = result.frd_from_marker.has_value();
-    const cv::Scalar color = valid ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 255, 255);
-    tools::draw_corners(image, obs->corners, color);
-    cv::putText(image, "ID " + std::to_string(id), obs->corners.front(),
-      cv::FONT_HERSHEY_SIMPLEX, 0.6, color, 2);
-    if (valid) {
-      cv::drawFrameAxes(image, cal.intrinsics, cal.distortion, obs->r_vec, obs->t_vec, side / 2);
-      const auto marker = tools::scene_box(*result.frd_from_marker, {side, side, 0.002}, {0.9,0.9,0.9,1});
-      const auto time = std::chrono::duration<double>(result.captured.time_since_epoch()).count();
-      // 发布码中心在 FRD 中的位置、码系到 FRD 的四元数。末尾 false 表示没有速度观测。
-      pose = tools::Telemetry::Pose{time, marker.position_m, {}, marker.orientation_wxyz, false};
-      const auto &p = marker.position_m;
-      cv::putText(image, cv::format("FRD (m) %.2f  %.2f  %.2f", p[0], p[1], p[2]),
-        {8, image.rows - 12}, cv::FONT_HERSHEY_SIMPLEX, 0.6, color, 2);
-    }
-  }
-  const cv::Scalar text_color = result.frd_from_marker ? cv::Scalar(0,255,0) : cv::Scalar(0,190,255);
-  const auto label = [&](int y, const std::string &text) {
-    cv::putText(image, text, {8, y}, cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar::all(0), 3);
-    cv::putText(image, text, {8, y}, cv::FONT_HERSHEY_SIMPLEX, 0.55, text_color, 1, cv::LINE_AA);
-  };
-  label(22, cv::format("%s   target ID %d", status, id));
-  label(44, quality);
-  label(66, cv::format("detect %.1f ms   age %.1f ms", detect_ms, age_ms));
-  // detected 只表示取得检测结果。位姿是否可用看 /metrics 的 pose_valid。
-  telemetry.publish(image, {{"target_id", double(id)}, {"detected", obs ? 1.0 : 0.0}}, pose, true);
-}
 
 // 主循环持有的飞控反馈。start.position 始终为零，单独用 z 保存本地 NED 垂直位置。
 struct Feedback
@@ -146,71 +104,6 @@ MotionState makeGoal(const Eigen::Isometry3d &pose, const Feedback &feedback, do
     std::atan2(marker.y(), marker.x()) : feedback.start.yaw;
   return goal;
 }
-
-// 主循环只复制最新状态。场景构造和网络发送留在视觉线程，避免阻塞串口。
-struct SceneSnapshot
-{
-  std::optional<Eigen::Quaterniond> attitude;
-  std::optional<Trajectory> plan;
-};
-
-// 只在预览线程维护显示缓存，不将过期位姿传回规划线程。
-struct ScenePreview
-{
-  Clock::time_point next{}, last_seen{};
-  std::optional<Eigen::Isometry3d> marker;
-  bool detected = false;
-  std::optional<Eigen::Isometry3d> pending_frd;
-
-  void publish(tools::Telemetry &telemetry, const CameraCalibration &cal,
-               const SceneSnapshot &state, double side, double standoff)
-  {
-    const auto now = Clock::now();
-    next = std::max(next + 66667us, now);
-    if (!state.attitude) {
-      marker.reset();
-      pending_frd.reset();
-      telemetry.publish_scene({}, "enu");
-      return;
-    }
-
-    // 仅转换显示的世界坐标轴：东、北、上 = 东、北、负下。机体轴保持 FRD。
-    Eigen::Isometry3d enu_from_ned = Eigen::Isometry3d::Identity();
-    enu_from_ned.linear() << 0, 1, 0, 1, 0, 0, 0, 0, -1;
-    const Eigen::Isometry3d enu_from_body = enu_from_ned * *state.attitude;
-    // 只在新观测到达后转换一次，丢码后不让旧模型随飞机转动。
-    if (pending_frd) {
-      marker = enu_from_body * *pending_frd;
-      pending_frd.reset();
-    }
-    auto scene = tools::body_scene(cal, enu_from_body);
-    const bool fresh = marker && detected && now - last_seen <= 200ms;
-    if (marker && now - last_seen <= 500ms) {
-      auto box = tools::scene_box(*marker, {side, side, 0.002}, {0.95, 0.95, 0.95, 1});
-      if (!fresh) {
-        box.color_rgba = {0.5, 0.5, 0.5, 0.6};
-        box.axes = false;
-      }
-      scene.push_back(box);
-      if (fresh) {
-        auto goal = *marker;
-        goal.translate(Eigen::Vector3d(0, 0, standoff));
-        scene.push_back(tools::scene_box(goal, {0.035, 0.035, 0.035}, {0, 1, 0.3, 1}, false));
-      }
-    }
-    // 只画仍有效的计划。轨迹已经是 NED 位移，不再乘一次机体姿态。
-    tools::Telemetry::ScenePath path;
-    if (fresh && state.plan) {
-      path.reserve(41);
-      for (int i = 0; i <= 40; ++i) {
-        const auto p = state.plan->sample(state.plan->duration() * i / 40.0).position;
-        const Eigen::Vector3d point = enu_from_ned * p;
-        path.push_back({point.x(), point.y(), point.z()});
-      }
-    }
-    telemetry.publish_scene(scene, "enu", path);
-  }
-};
 }  // namespace
 
 int main(int argc, char **argv)
@@ -222,30 +115,21 @@ try {
   const auto path = argc == 2 ? fs::path(argv[1]) :
     fs::canonical(argv[0]).parent_path().parent_path() / "configs/main.yaml";
   const auto config = tools::load(path.string());
-  const auto cam = config["camera"], vision = config["vision"], test = config["traj_test"];
+  const auto cam = config["camera"], test = config["traj_test"];
   CameraCalibration cal;
   std::string error;
   if (!loadCameraCalibration(path.string(), cal, &error)) throw std::invalid_argument(error);
 
-  const int dictionary = tools::read<int>(vision, "landing_dictionary_id");
-  const int id = tools::read<int>(vision, "landing_marker_id");
-  // side 是黑色外框边长，用于 PnP 定尺度。standoff 是期望机体原点与码面的距离。
-  const float side = tools::read<float>(vision, "landing_marker_side_m");
-  const double near_m = tools::read<double>(vision, "landing_min_distance");
-  const double far_m = tools::read<double>(vision, "landing_max_distance");
-  const double max_px = tools::read<double>(vision, "landing_max_reprojection_error");
+  const auto marker = landing::loadMarkerConfig(config);
   const double standoff = tools::read<double>(test, "standoff_m");
-  if (!(side > 0 && near_m > 0 && far_m > near_m && max_px > 0 && standoff > 0) ||
-      !std::isfinite(side) || !std::isfinite(far_m) || !std::isfinite(max_px) || !std::isfinite(standoff))
-    throw std::invalid_argument("Invalid marker or tracking limits");
-
-  const auto limit = [&](const char *key) {return tools::read<double>(config["planning"], key);};
-  TrajectoryPlanner planner({limit("max_velocity_xy"), limit("max_velocity_z"),
-    limit("max_acceleration_xy"), limit("max_acceleration_z"), limit("max_jerk_xy"),
-    limit("max_jerk_z"), limit("max_yaw_rate"), limit("max_yaw_acceleration")});
+  if (!std::isfinite(standoff) || standoff <= 0)
+    throw std::invalid_argument("Invalid standoff_m");
+  TrajectoryPlanner planner(loadMotionLimits(config));
+  // 板端 800×600 跟随测试使用两个 OpenCV 线程，启动采集前设置。
+  cv::setNumThreads(2);
   io::Camera camera(tools::read<std::string>(cam, "device"), cal.width, cal.height,
     tools::read<int>(cam, "rotation_deg"),
-      rm_drone::get(cam, "mjpg_fps", 0));
+    rm_drone::get(cam, "mjpg_fps", 0), io::Camera::Output::Gray);
 #ifdef RM_DRONE_LINUX_UART
   const auto uart = config["serial"];
   io::Serial serial(tools::read<std::string>(uart, "device"), tools::read<int>(uart, "baud"));
@@ -257,18 +141,10 @@ try {
 
   // 相机和串口已有采集线程，单独运行检测，避免 PnP 阻塞 50 Hz 发送。
   // 2. 规划只接收位姿和时间戳。预览独立消费最新图像，慢帧直接覆盖。
-  struct Preview {
-    cv::Mat image;
-    std::optional<landing::MarkerObservation> marker;
-    Observation result;
-    const char *status;
-    double detect_ms;
-  };
-  tools::ThreadSafeQueue<Preview> previews(1);
   std::thread preview_thread;
   tools::ThreadSafeQueue<Observation> observations(8);
   const bool show_scene = telemetry.enabled();
-  tools::ThreadSafeQueue<SceneSnapshot> scenes(1);
+  tools::VisualDebug debug;
   std::atomic<bool> stop{false};
   std::thread vision_thread([&] {
     try {
@@ -278,28 +154,19 @@ try {
         const char *status = "NO_MARKER";
         const auto detect_start = Clock::now();
         auto obs = landing::detect_marker(frame->image, cal.intrinsics, cal.distortion,
-          dictionary, id, side, cv::SOLVEPNP_ITERATIVE, &status);
+          marker.dictionary, marker.id, marker.side_m, cv::SOLVEPNP_ITERATIVE, &status);
         const double detect_ms = std::chrono::duration<double, std::milli>(Clock::now() - detect_start).count();
         // 每帧先置空。未识别或筛选失败也入队，让主循环能及时撤销旧轨迹。
         Observation result{frame->received_at, std::nullopt};
-        // 距离门限检查的是光心到码中心的三维距离（m），重投影误差单位为像素。
-        const double range = obs ? cv::norm(obs->t_vec) : 0;
-        if (obs && !(range >= near_m && range <= far_m)) {
-          status = "RANGE_REJECT";
-        } else if (obs && !(obs->reprojection_error <= max_px)) {
-          status = "REPROJ_REJECT";
-        } else if (obs) {
-          // PnP 得到码系到相机光学系（右、下、前）的变换，图像已由相机模块转正。
-          const auto pose = tools::camera_pose(obs->r_vec, obs->t_vec);
-          // 外法线与光心指向码中心的向量夹角应大于 90°。只接受正面，再乘相机外参。
-          if (pose.linear().col(2).dot(pose.translation()) < 0)
-            result.frd_from_marker = cal.body_from_camera * pose;
-          else
-            status = "NORMAL_REJECT";
-        }
+        if (obs && obs->valid(marker.limits, &status))
+          result.frd_from_marker = obs->body_from_marker(cal.body_from_camera);
         observations.push(result);
         if (show_scene) {
-          previews.push({std::move(frame->image), std::move(obs), result, status, detect_ms});
+          tools::VisualDebug::Frame view{std::move(frame->image), std::nullopt, result.captured,
+                                         result.frd_from_marker, status, detect_ms};
+          if (obs) view.marker = tools::VisualDebug::Marker{
+            std::move(obs->corners), obs->r_vec, obs->t_vec, obs->reprojection_error, obs->side_px};
+          debug.frames.push(std::move(view));
         }
       }
     } catch (...) {observations.close(std::current_exception());}
@@ -318,28 +185,7 @@ try {
     if (show_scene) {
       preview_thread = std::thread([&] {
         try {
-          ScenePreview scene;
-          auto next_preview = Clock::now();
-          while (!stop) {
-            auto frame = previews.pop_for(10ms);
-            if (frame) {
-              scene.detected = frame->result.frd_from_marker.has_value();
-              if (scene.detected) {
-                scene.pending_frd = frame->result.frd_from_marker;
-                scene.last_seen = frame->result.captured;
-              }
-            }
-            if (Clock::now() >= scene.next) {
-              if (auto state = scenes.pop_for(0ms)) {
-                scene.publish(telemetry, cal, *state, side, standoff);
-              }
-            }
-            if (frame && Clock::now() >= next_preview) {
-              next_preview = std::max(next_preview + 50ms, Clock::now());
-              publishMarker(telemetry, frame->image, cal, frame->marker, frame->result,
-                            id, side, frame->status, frame->detect_ms);
-            }
-          }
+          debug.run(telemetry, cal, marker.id, marker.side_m, standoff, stop);
         } catch (...) {observations.close(std::current_exception());}
       });
     }
@@ -372,10 +218,11 @@ try {
       if (invalid) {
         trajectory.reset();
       } else if (!trajectory || tick >= next_plan) {
-        // 有轨迹时每 100 ms 重规划，无轨迹时每轮尝试。起点速度和航向取实际反馈。
-        // 仅加速度沿用旧轨迹此刻的参考值，首次或丢失后取零，因此速度可能跳变。
-        auto start = feedback.start;
-        if (trajectory) start.acceleration = trajectory->sample(t).acceleration;
+        // 连续跟踪时衔接旧轨迹此刻的速度、加速度、航向和航向角速度。
+        // 首次或上位机撤销 Control 后从反馈起步（加速度为零）。PX4 暂未回传接管状态。
+        const bool resume_reference = trajectory.has_value();
+        auto start = resume_reference ? trajectory->sample(t) : feedback.start;
+        start.position.setZero();  // 每段都以当前机体位置为原点，目标仍用最新视觉相对位移。
         const auto goal = makeGoal(*target.frd_from_marker, feedback, standoff);
         // 规划失败返回空值，立即替换旧轨迹。本轮成功则从新轨迹 t=0 开始采样。
         const auto plan_begin = Clock::now();
@@ -388,7 +235,8 @@ try {
         origin_z = feedback.z;
         std::cout << tools::log_timestamp() << "[PLAN] ok=" << bool(trajectory)
                   << " plan_ms=" << std::fixed << std::setprecision(3) << plan_ms
-                  << " goal_NED_m=(" << goal.position.transpose() << ")" << '\n';
+                  << " goal_NED_m=(" << goal.position.transpose() << ")"
+                  << " start=" << (resume_reference ? "reference" : "feedback") << '\n';
       }
 
       // 5. 每轮从全零目标、Alive=1、Control=0 开始，避免沿用上次的有效指令。
@@ -415,12 +263,21 @@ try {
       logCommand(packet, nullptr);
 #endif
       if (show_scene) {
-        SceneSnapshot state;
+        tools::VisualDebug::Scene state;
         if (feedback.stamp && now - received <= 100ms) {
           state.attitude = feedback.ned_from_frd;
-          state.plan = trajectory;
+          // 按值捕获当前轨迹，预览线程采样时不访问主循环的可变状态。
+          if (trajectory) {
+            state.path_ned = [plan = *trajectory] {
+              std::vector<Eigen::Vector3d> points;
+              points.reserve(41);
+              for (int i = 0; i <= 40; ++i)
+                points.push_back(plan.sample(plan.duration() * i / 40.0).position);
+              return points;
+            };
+          }
         }
-        scenes.push(std::move(state));
+        debug.scenes.push(std::move(state));
       }
       // 目标周期 20 ms（50 Hz）。若本轮超时，从当前时间重新计时，不连续补发。
       tick += 20ms;
@@ -430,7 +287,7 @@ try {
   } catch (...) {failure = std::current_exception();}
   // 6. 正常退出和循环异常共用收尾路径。先等视觉线程退出，再尝试清零两个标志位。
   stop = true;
-  previews.close();
+  debug.frames.close();
   vision_thread.join();
 #ifdef RM_DRONE_LINUX_UART
   try {

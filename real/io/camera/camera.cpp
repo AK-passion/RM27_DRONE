@@ -6,6 +6,7 @@
 
 #include <stdexcept>
 #include <utility>
+#include <opencv2/imgproc.hpp>
 
 #ifdef __linux__
 #include <cerrno>
@@ -21,7 +22,6 @@
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
-#include <opencv2/imgproc.hpp>
 #else
 #include <opencv2/videoio.hpp>
 #endif
@@ -239,7 +239,7 @@ struct Camera::Impl {
   }
 
   // 等待至多 100 ms 取一帧；没有帧（轮询超时或 EAGAIN）返回 false，让调用方检查停止标志。
-  bool read(cv::Mat &image, std::chrono::steady_clock::time_point &received_at)
+  bool read(cv::Mat &image, std::chrono::steady_clock::time_point &received_at, Output output)
   {
     pollfd descriptor{};
     descriptor.fd = fd;
@@ -282,7 +282,7 @@ struct Camera::Impl {
     if (pixel_format == V4L2_PIX_FMT_MJPEG) {
       const cv::Mat encoded(1, static_cast<int>(buffer.bytesused), CV_8UC1, captured.data);
       try {
-        decoded = cv::imdecode(encoded, cv::IMREAD_COLOR);
+        decoded = cv::imdecode(encoded, output == Output::Gray ? cv::IMREAD_GRAYSCALE : cv::IMREAD_COLOR);
       } catch (const cv::Exception &error) {
         if (error.code == cv::Error::StsNoMem) throw;
         return drop_frame(index, "MJPEG decode exception");
@@ -293,7 +293,7 @@ struct Camera::Impl {
         static_cast<std::size_t>(width) * 2;
       if (buffer.bytesused < minimum) return drop_frame(index, "short YUYV frame");
       const cv::Mat packed(height, width, CV_8UC2, captured.data, bytes_per_line);
-      cv::cvtColor(packed, decoded, cv::COLOR_YUV2BGR_YUYV);
+      cv::cvtColor(packed, decoded, output == Output::Gray ? cv::COLOR_YUV2GRAY_YUYV : cv::COLOR_YUV2BGR_YUYV);
     }
     queue(index);
     if (monotonic) {
@@ -327,11 +327,13 @@ struct Camera::Impl {
     camera.set(cv::CAP_PROP_FRAME_HEIGHT, height);
   }
 
-  bool read(cv::Mat &image, std::chrono::steady_clock::time_point &received_at)
+  bool read(cv::Mat &image, std::chrono::steady_clock::time_point &received_at, Output output)
   {
     if (!camera.read(image) || image.empty()) {
       throw std::runtime_error("Camera frame read failed");
     }
+    if (output == Output::Gray && image.channels() != 1)
+      cv::cvtColor(image, image, cv::COLOR_BGR2GRAY);
     // 第三方平台没有可用的采集缓冲时间戳，记录主机读帧结束时刻。
     received_at = std::chrono::steady_clock::now();
     return true;
@@ -340,8 +342,8 @@ struct Camera::Impl {
 
 #endif
 
-Camera::Camera(const std::string &device, int width, int height, int rotation_deg, int mjpg_fps)
-    : size_(width, height), rotation_deg_(rotation_deg)
+Camera::Camera(const std::string &device, int width, int height, int rotation_deg, int mjpg_fps, Output output)
+    : size_(width, height), rotation_deg_(rotation_deg), output_(output)
 {
   if (rotation_deg_ != 0 && rotation_deg_ != 180) {
     throw std::invalid_argument("Camera rotation_deg must be 0 or 180");
@@ -372,7 +374,7 @@ void Camera::capture()
 
       cv::Mat image;
       std::chrono::steady_clock::time_point received_at;
-      if (!impl_->read(image, received_at)) continue;
+      if (!impl_->read(image, received_at, output_)) continue;
       if (image.empty()) {
         throw std::runtime_error("Camera frame read failed");
       }

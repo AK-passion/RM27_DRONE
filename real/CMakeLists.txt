@@ -33,7 +33,7 @@ endif()
 # ---------------------------------------------------------------------------
 add_library(rm_planning STATIC tasks/planning/trajectory.cpp)
 target_include_directories(rm_planning PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(rm_planning PUBLIC Eigen3::Eigen)
+target_link_libraries(rm_planning PUBLIC Eigen3::Eigen yaml-cpp)
 
 # 相机内参离线标定，不依赖串口或桌面环境。
 add_executable(calibrate_camera calibration/calibrate_camera.cpp)
@@ -42,7 +42,7 @@ target_link_libraries(calibrate_camera PRIVATE yaml-cpp ${OpenCV_LIBS})
 
 add_library(rm_marker STATIC tasks/localization/marker.cpp)
 target_include_directories(rm_marker PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(rm_marker PUBLIC ${OpenCV_LIBS})
+target_link_libraries(rm_marker PUBLIC ${OpenCV_LIBS} Eigen3::Eigen yaml-cpp)
 
 add_library(rm_vision STATIC
   tasks/vision/yolo.cpp
@@ -79,8 +79,11 @@ add_executable(drone
 target_include_directories(drone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(drone PRIVATE rm_vision rm_strike rm_telemetry Threads::Threads)
 
+add_library(rm_visual_debug STATIC tools/visual_debug.cpp)
+target_link_libraries(rm_visual_debug PUBLIC rm_telemetry Eigen3::Eigen yaml-cpp Threads::Threads)
+
 add_executable(traj_test src/traj_test.cpp io/camera/camera.cpp tools/camera_calibration.cpp)
-target_link_libraries(traj_test PRIVATE rm_marker rm_planning rm_telemetry yaml-cpp Threads::Threads)
+target_link_libraries(traj_test PRIVATE rm_marker rm_planning rm_visual_debug)
 install(TARGETS traj_test RUNTIME DESTINATION bin)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -101,7 +104,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # 独立视觉观测，不链接 Serial。
   foreach(visual_test armor_test aruco_test)
     add_executable(${visual_test} src/${visual_test}.cpp io/camera/camera.cpp)
-    target_link_libraries(${visual_test} PRIVATE rm_vision rm_telemetry Threads::Threads)
+    target_link_libraries(${visual_test} PRIVATE rm_vision rm_visual_debug)
     install(TARGETS ${visual_test} RUNTIME DESTINATION bin)
   endforeach()
 

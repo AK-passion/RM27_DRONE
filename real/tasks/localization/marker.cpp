@@ -2,6 +2,8 @@
 // 单目墙码定位：已知码边长和相机内参后，用角点求解标记相对相机的位姿。
 #include "tasks/localization/marker.hpp"
 
+#include "tools/config.hpp"
+#include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -9,6 +11,52 @@
 #include <opencv2/calib3d.hpp>
 
 namespace landing {
+namespace {
+// OpenCV Rodrigues 向量转换成相机光学系下的刚体位姿。
+Eigen::Isometry3d camera_pose(const cv::Vec3d &r_vec, const cv::Vec3d &t_vec)
+{
+  cv::Matx33d rotation;
+  cv::Rodrigues(r_vec, rotation);
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  for (int row = 0; row < 3; ++row)
+    for (int col = 0; col < 3; ++col)
+      pose.linear()(row, col) = rotation(row, col);
+  pose.translation() = Eigen::Vector3d(t_vec[0], t_vec[1], t_vec[2]);
+  return pose;
+}
+
+}  // namespace
+
+MarkerConfig loadMarkerConfig(const YAML::Node &config)
+{
+  const auto v = rm_drone::configSection(config, "vision");
+  MarkerConfig marker{
+    tools::read<int>(v, "landing_dictionary_id"),
+    tools::read<int>(v, "landing_marker_id"),
+    tools::read<float>(v, "landing_marker_side_m"),
+    {tools::read<double>(v, "landing_min_distance"),
+     tools::read<double>(v, "landing_max_distance"),
+     tools::read<double>(v, "landing_max_reprojection_error")}};
+  const auto &l = marker.limits;
+  if (!(marker.side_m > 0 && l.min_distance_m > 0 && l.max_distance_m > l.min_distance_m &&
+        l.max_error_px > 0) || !std::isfinite(marker.side_m) ||
+      !std::isfinite(l.max_distance_m) || !std::isfinite(l.max_error_px))
+    throw std::invalid_argument("Invalid marker size or observation limits");
+  return marker;
+}
+
+bool MarkerObservation::valid(const MarkerLimits &limits, const char **status) const
+{
+  const char *reason = nullptr;
+  if (!(distance_m >= limits.min_distance_m && distance_m <= limits.max_distance_m))
+    reason = "RANGE_REJECT";
+  else if (!(reprojection_error <= limits.max_error_px))
+    reason = "REPROJ_REJECT";
+  else if (limits.require_front && !(normal_dot < 0))
+    reason = "NORMAL_REJECT";
+  if (status) *status = reason ? reason : "OK";
+  return !reason;
+}
 
 std::optional<MarkerObservation> detect_marker(
   const cv::Mat &image, const cv::Mat &intrinsics, const cv::Mat &distortion,
@@ -47,7 +95,16 @@ std::optional<MarkerObservation> detect_marker(
       !cv::checkRange(cv::Mat(observation.t_vec)) || observation.t_vec[2] <= 0) {
     return std::nullopt;
   }
-  observation.corners = corners[found - ids.begin()];
+  observation.id = marker_id;
+  observation.corners = std::move(corners[found - ids.begin()]);
+  observation.side_px = cv::arcLength(observation.corners, true) / 4;
+  observation.distance_m = cv::norm(observation.t_vec);
+  observation.camera_from_marker = camera_pose(observation.r_vec, observation.t_vec);
+  const auto &pose = observation.camera_from_marker;
+  observation.normal_dot = pose.linear().col(2).dot(pose.translation());
+  if (!pose.matrix().allFinite() || !std::isfinite(observation.normal_dot) ||
+      !std::isfinite(observation.distance_m) || !std::isfinite(observation.side_px))
+    return std::nullopt;
 
   // 将三维角点重新投影到图像，计算平均像素误差。
   std::vector<cv::Point2f> projected;

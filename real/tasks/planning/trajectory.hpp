@@ -1,4 +1,5 @@
 #pragma once
+#include <yaml-cpp/yaml.h>
 
 #include <Eigen/Core>
 #include <optional>
@@ -28,6 +29,8 @@ struct MotionLimits
   double max_yaw_rate{};
   double max_yaw_acceleration{};
 };
+
+MotionLimits loadMotionLimits(const YAML::Node &config);
 
 class Trajectory
 {

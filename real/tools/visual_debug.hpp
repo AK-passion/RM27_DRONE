@@ -2,6 +2,13 @@
 
 #include "tools/camera_calibration.hpp"
 #include "tools/telemetry.hpp"
+#include "tools/thread_safe_queue.hpp"
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/calib3d.hpp>
 
@@ -45,17 +52,35 @@ inline std::vector<Telemetry::SceneBox> body_scene(const rm_drone::CameraCalibra
   return scene;
 }
 
-// OpenCV Rodrigues 向量转换成相机光学系下的刚体位姿。
-inline Eigen::Isometry3d camera_pose(const cv::Vec3d &r_vec, const cv::Vec3d &t_vec)
-{
-  cv::Matx33d rotation;
-  cv::Rodrigues(r_vec, rotation);
-  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
-  for (int row = 0; row < 3; ++row)
-    for (int col = 0; col < 3; ++col)
-      pose.linear()(row, col) = rotation(row, col);
-  pose.translation() = Eigen::Vector3d(t_vec[0], t_vec[1], t_vec[2]);
-  return pose;
-}
+// 检测和控制线程各自投递最新快照。只有预览线程调用 run 和发布 Foxglove 数据。
+struct VisualDebug {
+  struct Marker {
+    std::vector<cv::Point2f> corners;
+    cv::Vec3d r_vec, t_vec;  // 相机光学系，供坐标轴投影
+    double reprojection_error;
+    double side_px;
+  };
+
+  struct Frame {
+    cv::Mat image;
+    std::optional<Marker> marker;
+    std::chrono::steady_clock::time_point captured;
+    std::optional<Eigen::Isometry3d> frd_from_marker;
+    std::string status;
+    double detect_ms;
+  };
+
+  struct Scene {
+    std::optional<Eigen::Quaterniond> attitude;  // FRD → NED，缺失时清空场景
+    // 由预览线程按需获取 NED 位移点，回调应持有自己的数据副本。
+    std::function<std::vector<Eigen::Vector3d>()> path_ned;
+  };
+
+  ThreadSafeQueue<Frame> frames{1};
+  ThreadSafeQueue<Scene> scenes{1};
+
+  void run(Telemetry &telemetry, const rm_drone::CameraCalibration &cal,
+           int id, float side, double standoff, const std::atomic<bool> &stop);
+};
 
 }  // namespace tools

@@ -25,21 +25,14 @@ int main(int argc, char **argv)
   try {
     const auto config = tools::load(config_path);
     const auto camera_config = config["camera"];
-    const auto vision_config = config["vision"];
     rm_drone::CameraCalibration calibration;
     std::string error;
     if (!rm_drone::loadCameraCalibration(config_path, calibration, &error))
       throw std::invalid_argument(error);
-    const int dictionary = tools::read<int>(vision_config, "landing_dictionary_id");
-    const int id = tools::read<int>(vision_config, "landing_marker_id");
-    const float side = tools::read<float>(vision_config, "landing_marker_side_m");
-    const double min_distance = tools::read<double>(vision_config, "landing_min_distance");
-    const double max_distance = tools::read<double>(vision_config, "landing_max_distance");
-    const double max_error = tools::read<double>(vision_config, "landing_max_reprojection_error");
-    if (!std::isfinite(side) || side <= 0 || !std::isfinite(min_distance) || min_distance <= 0 ||
-        !std::isfinite(max_distance) || max_distance <= min_distance ||
-        !std::isfinite(max_error) || max_error <= 0)
-      throw std::invalid_argument("Invalid marker size or observation limits");
+    auto marker = landing::loadMarkerConfig(config);
+    marker.limits.require_front = false;  // 独立观测保持原有距离和重投影检查。
+    const int id = marker.id;
+    const float side = marker.side_m;
 
     io::Camera camera(tools::read<std::string>(camera_config, "device"),
       calibration.width, calibration.height, tools::read<int>(camera_config, "rotation_deg"),
@@ -52,14 +45,11 @@ int main(int argc, char **argv)
       auto frame = camera.read_frame();
       const auto start = Clock::now();
       const auto observation = landing::detect_marker(frame.image, calibration.intrinsics,
-        calibration.distortion, dictionary, id, side);
-      const double distance = observation ? cv::norm(observation->t_vec) : 0;
-      const bool valid = observation && distance >= min_distance && distance <= max_distance &&
-        observation->reprojection_error <= max_error;
+        calibration.distortion, marker.dictionary, id, side);
+      const bool valid = observation && observation->valid(marker.limits);
       const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
       Eigen::Isometry3d body_from_marker = Eigen::Isometry3d::Identity();
-      if (valid) body_from_marker = calibration.body_from_camera *
-        tools::camera_pose(observation->r_vec, observation->t_vec);
+      if (valid) body_from_marker = observation->body_from_marker(calibration.body_from_camera);
       ++count;
 
       if (telemetry.enabled()) {

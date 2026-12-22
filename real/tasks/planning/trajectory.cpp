@@ -1,5 +1,6 @@
 #include "tasks/planning/trajectory.hpp"
 
+#include "tools/config.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -80,6 +81,16 @@ MotionState Trajectory::sample(double t) const
 {
   const auto s = evaluate(coefficients_, std::clamp(t / duration_, 0.0, 1.0), duration_);
   return {s.p.head<3>(), s.v.head<3>(), s.a.head<3>(), s.p.w(), s.v.w()};
+}
+
+MotionLimits loadMotionLimits(const YAML::Node &config)
+{
+  const auto section = configSection(config, "planning");
+  const auto limit = [&](const char *key) {return tools::read<double>(section, key);};
+  return {limit("max_velocity_xy"), limit("max_velocity_z"),
+          limit("max_acceleration_xy"), limit("max_acceleration_z"),
+          limit("max_jerk_xy"), limit("max_jerk_z"),
+          limit("max_yaw_rate"), limit("max_yaw_acceleration")};
 }
 
 TrajectoryPlanner::TrajectoryPlanner(const MotionLimits & limits) : limits_(limits)

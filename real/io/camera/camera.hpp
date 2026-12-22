@@ -18,6 +18,7 @@ namespace io {
 
 class Camera {
  public:
+  enum class Output { Bgr, Gray };
   struct Frame {
     cv::Mat image;
     // 采集时刻：Linux 上优先取 V4L2 缓冲区的单调时间戳
@@ -29,7 +30,8 @@ class Camera {
   };
 
   // mjpg_fps > 0 时要求指定的 MJPG 帧率，默认沿用设备帧率并允许 YUYV。
-  Camera(const std::string &device, int width, int height, int rotation_deg = 0, int mjpg_fps = 0);
+  Camera(const std::string &device, int width, int height, int rotation_deg = 0, int mjpg_fps = 0,
+         Output output = Output::Bgr);
   ~Camera();
 
   cv::Mat read();
@@ -45,6 +47,7 @@ class Camera {
   std::unique_ptr<Impl> impl_;
   cv::Size size_;
   int rotation_deg_;
+  Output output_;
   std::mutex mutex_;
   std::condition_variable ready_;
   std::optional<Frame> pending_;
