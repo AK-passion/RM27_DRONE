@@ -3,8 +3,12 @@
 #include "io/serial/flight_state.hpp"
 #include "tools/time_sync.hpp"
 #include "tools/pose_history.hpp"
-#include "tools/vision_types.hpp"
+#include <chrono>
+#include <cstdint>
+#include <optional>
 #include <yaml-cpp/yaml.h>
+
+namespace vision { struct Observation; }
 
 namespace tracking {
 
@@ -21,7 +25,7 @@ class Tracker {
   explicit Tracker(const YAML::Node &config);
   void push(const io::FlightState &sample);
   std::optional<Target> update(const vision::Observation &obs, const io::FlightState &state,
-                               vision::TimePoint now);
+                               std::chrono::steady_clock::time_point now);
 
  private:
   tools::TimeSync clock_;
@@ -30,7 +34,7 @@ class Tracker {
   Eigen::Vector3d displacement_ = Eigen::Vector3d::Zero();
   Eigen::Vector3d at_image_ = Eigen::Vector3d::Zero();
   std::optional<Target> estimate_;
-  vision::TimePoint last_image_{};
+  std::chrono::steady_clock::time_point last_image_{};
   std::int64_t anchor_ns_{};
   double variance_{}, process_noise_, measurement_noise_, normal_alpha_;
   std::chrono::milliseconds camera_delay_;

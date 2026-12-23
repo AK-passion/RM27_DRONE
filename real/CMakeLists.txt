@@ -32,7 +32,7 @@ endif()
 # Core non-ROS modules. Include root is real/ so headers use "tasks/...".
 # ---------------------------------------------------------------------------
 add_library(rm_tracking STATIC tasks/tracking/tracker.cpp)
-target_include_directories(rm_tracking PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_include_directories(rm_tracking PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(rm_tracking PUBLIC Eigen3::Eigen yaml-cpp)
 
 add_library(rm_planning STATIC tasks/planning/trajectory.cpp tasks/planning/planner.cpp)

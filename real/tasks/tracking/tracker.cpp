@@ -1,5 +1,6 @@
 #include "tasks/tracking/tracker.hpp"
 #include "tools/config.hpp"
+#include "tools/vision_types.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -42,7 +43,7 @@ void Tracker::push(const io::FlightState &sample)
 }
 
 std::optional<Target> Tracker::update(const vision::Observation &obs,
-                                     const io::FlightState &state, vision::TimePoint now)
+                                     const io::FlightState &state, std::chrono::steady_clock::time_point now)
 {
   const auto reject = [&]() -> std::optional<Target> {
     estimate_.reset();
