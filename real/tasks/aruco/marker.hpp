@@ -1,7 +1,7 @@
 // 中文导读（marker）：墙码识别与标记到相机的相对位姿求解。
 // 墙码位姿接口：r_vec 是 Rodrigues 旋转向量，t_vec 是平移；结果表示标记坐标到相机坐标的变换。
 #pragma once
-#include "tools/camera_calibration.hpp"
+#include "io/camera/calibration.hpp"
 #include "tools/vision_types.hpp"
 #include <yaml-cpp/yaml.h>
 
@@ -12,7 +12,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/calib3d.hpp>
 
-namespace landing
+namespace aruco
 {
 
 struct MarkerLimits {
@@ -29,16 +29,16 @@ struct MarkerConfig {
 MarkerConfig loadMarkerConfig(const YAML::Node &config);
 
 // 跟随程序使用的 ArUco 入口，独立观测和标定仍可直接调用 detect_marker。
-class MarkerDetector {
+class Detector {
  public:
-  explicit MarkerDetector(const std::string &config_path);
-  explicit MarkerDetector(const YAML::Node &config);
-  rm_drone::Detection detect(const cv::Mat &image, rm_drone::TimePoint captured) const;
-  const rm_drone::CameraCalibration &calibration() const { return cal_; }
+  explicit Detector(const std::string &config_path);
+  explicit Detector(const YAML::Node &config);
+  vision::Detection detect(const cv::Mat &image, vision::TimePoint captured) const;
+  const io::CameraCalibration &calibration() const { return cal_; }
 
  private:
   MarkerConfig marker_;
-  rm_drone::CameraCalibration cal_;
+  io::CameraCalibration cal_;
 };
 
 struct MarkerObservation
@@ -68,4 +68,4 @@ std::optional<MarkerObservation> detect_marker(
   cv::SolvePnPMethod method = cv::SOLVEPNP_IPPE_SQUARE,
   const char **status = nullptr);
 
-}  // namespace landing
+}  // namespace aruco

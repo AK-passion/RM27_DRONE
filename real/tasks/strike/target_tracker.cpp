@@ -5,12 +5,13 @@
 #include <limits>
 
 #include "tools/config.hpp"
+#include "tools/math_utils.hpp"
 
 namespace strike
 {
 namespace
 {
-bool finiteVec(const rm_drone::Vec3 & v) {return v.allFinite();}
+bool finiteVec(const Eigen::Vector3d & v) {return v.allFinite();}
 }
 
 bool loadTargetConfig(const YAML::Node & root, TargetConfig & config)
@@ -35,7 +36,7 @@ bool loadTargetConfig(const YAML::Node & root, TargetConfig & config)
     config.max_reprojection_error_px > 0.0;
 }
 
-TargetTracker::TargetTracker(const TargetConfig & config, const rm_drone::CameraCalibration & calibration)
+TargetTracker::TargetTracker(const TargetConfig & config, const io::CameraCalibration & calibration)
 : config_(config), body_from_camera_(calibration.body_from_camera)
 {
 }
@@ -45,7 +46,7 @@ void TargetTracker::reset()
   state_ = TargetState{};
 }
 
-void TargetTracker::update(const rm_drone::ArmorDetectionArray & detections,
+void TargetTracker::update(const armor::ArmorDetectionArray & detections,
   const Eigen::Isometry3d & local_from_body, double now_s)
 {
   (void)now_s;
@@ -53,10 +54,10 @@ void TargetTracker::update(const rm_drone::ArmorDetectionArray & detections,
     reset();
     return;
   }
-  const double gate_cos = std::cos(config_.normal_gate_deg * M_PI / 180.0);
+  const double gate_cos = std::cos(config_.normal_gate_deg * rm_drone::kPi / 180.0);
   bool have_candidate = false;
-  rm_drone::Vec3 best_position{rm_drone::Vec3::Zero()};
-  rm_drone::Vec3 best_normal{rm_drone::Vec3::UnitX()};
+  Eigen::Vector3d best_position{Eigen::Vector3d::Zero()};
+  Eigen::Vector3d best_normal{Eigen::Vector3d::UnitX()};
   double best_score = std::numeric_limits<double>::infinity();
   double best_distance = 0.0;
   double best_reprojection = 0.0;
@@ -76,10 +77,10 @@ void TargetTracker::update(const rm_drone::ArmorDetectionArray & detections,
     // Camera <- armor. The armor frame's +Z points into the plate, so the
     // outward normal is -Z (the same convention as the ROS armor detector).
     const Eigen::Matrix3d R_camera_armor = armor.camera_rotation.normalized().toRotationMatrix();
-    const rm_drone::Vec3 normal_camera = -R_camera_armor.col(2);
-    const rm_drone::Vec3 position_local =
+    const Eigen::Vector3d normal_camera = -R_camera_armor.col(2);
+    const Eigen::Vector3d position_local =
       local_from_body * (body_from_camera_ * armor.camera_translation);
-    rm_drone::Vec3 normal_local = R_local_camera * normal_camera;
+    Eigen::Vector3d normal_local = R_local_camera * normal_camera;
     if (normal_local.norm() < 1e-6) {continue;}
     normal_local.normalize();
     // Keep the normal pointing from the target towards the vehicle. This

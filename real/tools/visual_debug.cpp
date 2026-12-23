@@ -8,7 +8,7 @@ namespace tools {
 namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
-using rm_drone::CameraCalibration;
+using io::CameraCalibration;
 
 // 只在预览线程维护显示缓存，不将过期位姿传回规划线程。
 struct ScenePreview
@@ -21,7 +21,7 @@ struct ScenePreview
 
   void publish(Telemetry &telemetry, const CameraCalibration &cal,
                const std::optional<Eigen::Quaterniond> &attitude,
-               const std::optional<rm_drone::Trajectory> &plan, double standoff)
+               const std::optional<planning::Trajectory> &plan, double standoff)
   {
     const auto now = Clock::now();
     next = std::max(next + 66667us, now);
@@ -93,13 +93,13 @@ VisualDebug::~VisualDebug()
   if (worker_.joinable()) worker_.join();
 }
 
-void VisualDebug::publish(cv::Mat image, rm_drone::Detection detection, double detect_ms)
+void VisualDebug::publish(cv::Mat image, vision::Detection detection, double detect_ms)
 {
   if (worker_.joinable()) frames_.push({std::move(image), std::move(detection), detect_ms});
 }
 
-void VisualDebug::publish(const rm_drone::FlightState &state,
-                          const std::optional<rm_drone::Trajectory> &plan)
+void VisualDebug::publish(const io::FlightState &state,
+                          const std::optional<planning::Trajectory> &plan)
 {
   if (!worker_.joinable()) return;
   if (stop_ && failure_) std::rethrow_exception(failure_);

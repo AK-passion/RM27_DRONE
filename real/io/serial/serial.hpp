@@ -2,52 +2,25 @@
 // 串口对外接口：Serial 管理后台接收、数据队列和发送；RxPacket/TxPacket 是双方约定的业务字段。
 #pragma once
 
+#include "io/serial/flight_state.hpp"
 #include "io/serial/protocol.hpp"
-#include "tools/log_timestamp.hpp"
 #include "tools/thread_safe_queue.hpp"
-#include "tools/types.hpp"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <iomanip>
-#include <iostream>
-#include <sstream>
-#include <string>
 #include <mutex>
 #include <optional>
-#include <atomic>
+#include <string>
 #include <thread>
 #include <vector>
 
 namespace YAML { class Node; }
+namespace planning { struct MotionReference; }
 
 namespace io {
-
-// 空参考只发心跳。定点量化和 CRC 仍由 protocol.hpp 处理。
-inline TxPacket make_packet(const std::optional<rm_drone::MotionReference> &reference)
-{
-  if (!reference) return {};
-  const auto &r = *reference;
-  return {static_cast<float>(r.vx), static_cast<float>(r.vy), static_cast<float>(r.z),
-    static_cast<float>(r.yaw), kAlive | kControl};
-}
-
-// TX 记录交给串口的量化前目标。无串口平台只显示参考值。
-inline void log_command(const TxPacket &p, bool sent)
-{
-  std::ostringstream line;
-  line << tools::log_timestamp() << std::fixed << std::setprecision(4);
-  if (sent) {
-    line << "[TX] Alive=" << bool(p.orgpi_flags & kAlive)
-         << " Control=" << bool(p.orgpi_flags & kControl);
-  } else {
-    line << "[REF only]";
-  }
-  line << " vx=" << p.vx << " vy=" << p.vy << " m/s z=" << p.z << " m yaw=" << p.yaw << " rad";
-  std::cout << line.str() + '\n';
-}
 
 class Serial {
  public:
@@ -79,11 +52,16 @@ class Serial {
   std::optional<FlightStateBatch> try_read_state();
   FlightStateBatch read_state_for(std::chrono::milliseconds timeout);
   // 主循环单消费者接口。与 read_state 系列共用队列，不应交替读取。
-  rm_drone::FlightState state();
+  FlightState state();
+  // 原始接口供独立串口诊断使用，不向 CSV 混入控制日志。
   void send(const TxPacket &packet);
+  // 跟随程序专用。空参考只发送 Alive，退出时发送全零标志。
+  void send_reference(const std::optional<planning::MotionReference> &reference);
+  void send_shutdown();
 
  private:
-  rm_drone::FlightState latest_;
+  FlightState latest_;
+  void send_logged(const TxPacket &packet);
   void write(const std::uint8_t *bytes, std::size_t size) const;
   Input read_bytes() const;
   void receive();

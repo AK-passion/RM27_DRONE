@@ -1,6 +1,6 @@
 // 独立 ArUco 观测：只采集、识别和显示，不连接飞控。
 #include "io/camera/camera.hpp"
-#include "tasks/localization/marker.hpp"
+#include "tasks/aruco/marker.hpp"
 #include "tools/config.hpp"
 #include "tools/visual_debug.hpp"
 
@@ -24,8 +24,8 @@ int main(int argc, char **argv)
 
   try {
     const auto config = tools::load(config_path);
-    const auto calibration = rm_drone::loadCameraCalibration(config);
-    auto marker = landing::loadMarkerConfig(config);
+    const auto calibration = io::loadCameraCalibration(config);
+    auto marker = aruco::loadMarkerConfig(config);
     marker.limits.require_front = false;  // 独立观测保持原有距离和重投影检查。
     const int id = marker.id;
     const float side = marker.side_m;
@@ -38,7 +38,7 @@ int main(int argc, char **argv)
     while (true) {
       auto frame = camera.read_frame();
       const auto start = Clock::now();
-      const auto observation = landing::detect_marker(frame.image, calibration.intrinsics,
+      const auto observation = aruco::detect_marker(frame.image, calibration.intrinsics,
         calibration.distortion, marker.dictionary, id, side);
       const bool valid = observation && observation->valid(marker.limits);
       const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();

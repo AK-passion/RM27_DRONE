@@ -1,5 +1,5 @@
 // 传统灯条检测参考 sp_vision/tasks/auto_aim/detector.cpp 的几何筛选流程。
-#include "tasks/vision/detector.hpp"
+#include "tasks/armor/detector.hpp"
 #include "tools/config.hpp"
 
 #include <algorithm>
@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <opencv2/imgproc.hpp>
 
-namespace vision {
+namespace armor {
 Detector::Detector(const std::string &config_path)
   : Detector(tools::load(config_path)) {}
 
@@ -20,7 +20,7 @@ Detector::Detector(const YAML::Node &root)
   if (color_ != "red" && color_ != "blue")
     throw std::invalid_argument("enemy_color must be red or blue");
   if (!use_traditional) {
-    yolo_ = std::make_unique<rm_drone::YoloDetector>(
+    yolo_ = std::make_unique<YoloDetector>(
       tools::read<std::string>(config, "yolo_model"),
       tools::read<std::string>(config, "yolo_device"), color_,
       tools::read<float>(config, "yolo_score_threshold"),
@@ -143,4 +143,4 @@ std::vector<Armor> Detector::detect(const cv::Mat &bgr)
   }
   return armors;
 }
-}  // namespace vision
+}  // namespace armor

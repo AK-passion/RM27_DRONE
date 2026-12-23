@@ -5,16 +5,29 @@
 // odometry at the camera timestamp instead of using the newest pose; this keeps
 // that behavior without ROS/tf.
 #include <algorithm>
+#include <array>
+#include <iterator>
 #include <cmath>
 #include <deque>
 #include <optional>
 
 #include <Eigen/Geometry>
 
-#include "tools/types.hpp"
-
 namespace rm_drone
 {
+
+// 历史位姿缓存使用的地图系里程计，独立于当前的 NED 飞控反馈。
+struct OdometrySample
+{
+  double stamp_s{-1.0};
+  Eigen::Vector3d position{Eigen::Vector3d::Zero()};
+  Eigen::Quaterniond orientation{Eigen::Quaterniond::Identity()};       // map <- body
+  Eigen::Vector3d body_linear_velocity{Eigen::Vector3d::Zero()};  // body frame, m/s
+  Eigen::Vector3d body_angular_velocity{Eigen::Vector3d::Zero()}; // body frame, rad/s
+  std::array<double, 3> position_variance{{0.0, 0.0, 0.0}};
+  std::array<double, 3> orientation_variance{{0.0, 0.0, 0.0}};
+  std::array<double, 3> velocity_variance{{0.0, 0.0, 0.0}};
+};
 
 class PoseBuffer
 {

@@ -1,19 +1,10 @@
 #pragma once
 
-#include "tasks/vision/yolo.hpp"
+#include "tasks/armor/armor.hpp"
+#include "tasks/armor/yolo.hpp"
 #include <yaml-cpp/yaml.h>
 
-namespace vision {
-
-// 两种检测后端统一返回四个灯条端点：左上、左下、右下、右上。
-struct Armor {
-  std::vector<cv::Point2f> corners;
-  bool large{false};           // 是否为大装甲板
-  std::string color;           // 颜色：red 或 blue
-  std::string kind;            // YOLO 类别名称，传统检测留空
-  float confidence{0};        // YOLO 置信度，传统检测不提供
-  int class_id{-1};            // YOLO 类别编号，传统检测为 -1
-};
+namespace armor {
 
 class Detector {
 public:
@@ -40,7 +31,7 @@ private:
   double min_bar_length_, min_bar_area_, min_armor_ratio_, max_armor_ratio_;
   // 两侧最大长度比、直角误差（rad）、大小装甲板分界比例。
   double max_side_ratio_, max_rectangular_error_, large_ratio_;
-  std::unique_ptr<rm_drone::YoloDetector> yolo_;  // 为空时使用传统 CV
+  std::unique_ptr<YoloDetector> yolo_;  // 为空时使用传统 CV
 };
 
-}  // namespace vision
+}  // namespace armor

@@ -4,7 +4,7 @@
 #include <Eigen/Core>
 #include <optional>
 
-namespace rm_drone
+namespace planning
 {
 
 // 局部规划坐标轴与 NED 一致，位置相对于本次规划原点。单位为 m、s、rad。
@@ -63,4 +63,4 @@ private:
   MotionLimits limits_;
 };
 
-}  // namespace rm_drone
+}  // namespace planning

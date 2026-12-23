@@ -1,6 +1,7 @@
 #pragma once
 
-#include "tools/camera_calibration.hpp"
+#include "io/camera/calibration.hpp"
+#include "io/serial/flight_state.hpp"
 #include "tools/telemetry.hpp"
 #include "tools/thread_safe_queue.hpp"
 #include <atomic>
@@ -39,7 +40,7 @@ inline void draw_corners(cv::Mat &image, const std::vector<cv::Point2f> &corners
 
 
 // 机身尺寸仅为示意，不代表实测机架尺寸；相机外参使用实际标定。
-inline std::vector<Telemetry::SceneBox> body_scene(const rm_drone::CameraCalibration &cal,
+inline std::vector<Telemetry::SceneBox> body_scene(const io::CameraCalibration &cal,
   const Eigen::Isometry3d &world_from_body = Eigen::Isometry3d::Identity())
 {
   Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
@@ -59,26 +60,26 @@ inline std::vector<Telemetry::SceneBox> body_scene(const rm_drone::CameraCalibra
 class VisualDebug {
  public:
   VisualDebug(const YAML::Node &config, const std::string &name,
-              const rm_drone::CameraCalibration &calibration, double standoff);
+              const io::CameraCalibration &calibration, double standoff);
   ~VisualDebug();
-  void publish(cv::Mat image, rm_drone::Detection detection, double detect_ms);
-  void publish(const rm_drone::FlightState &state, const std::optional<rm_drone::Trajectory> &plan);
+  void publish(cv::Mat image, vision::Detection detection, double detect_ms);
+  void publish(const io::FlightState &state, const std::optional<planning::Trajectory> &plan);
 
  private:
   struct Frame {
     cv::Mat image;
-    rm_drone::Detection detection;
+    vision::Detection detection;
     double detect_ms;
   };
   struct Scene {
     std::optional<Eigen::Quaterniond> attitude;
-    std::optional<rm_drone::Trajectory> trajectory;
+    std::optional<planning::Trajectory> trajectory;
   };
 
   void run();
   void publish_frame(Frame &frame);
   Telemetry telemetry_;
-  rm_drone::CameraCalibration cal_;
+  io::CameraCalibration cal_;
   double standoff_;
   ThreadSafeQueue<Frame> frames_{1};
   ThreadSafeQueue<Scene> scenes_{1};

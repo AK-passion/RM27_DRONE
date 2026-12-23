@@ -1,17 +1,16 @@
-#include "tasks/vision/solver.hpp"
+#include "tasks/armor/solver.hpp"
 #include "tools/config.hpp"
 #include <cmath>
 #include <utility>
 #include <stdexcept>
 #include <opencv2/calib3d.hpp>
 
-namespace vision {
-using namespace rm_drone;
+namespace armor {
 Solver::Solver(const std::string &config_path)
   : Solver(tools::load(config_path)) {}
 
 Solver::Solver(const YAML::Node &root)
-  : calibration_(loadCameraCalibration(root))
+  : calibration_(io::loadCameraCalibration(root))
 {
   const auto node = root["vision"];
   small_width_ = tools::read<double>(node, "small_armor_bar_distance");
@@ -76,16 +75,16 @@ ArmorDetectionArray Solver::solve(const std::vector<Armor> &armors, double stamp
       d.corners[2 * k + 1] = ar.corners[k].y;
     }
     d.camera_translation = t_cam;
-    d.camera_rotation = Quat(R_cam_armor);
+    d.camera_rotation = Eigen::Quaterniond(R_cam_armor);
 
     out.armors.push_back(d);
   }
   return out;
 }
 
-Detection Solver::solve_panel(std::vector<Armor> candidates, TimePoint captured) const
+vision::Detection Solver::solve_panel(std::vector<Armor> candidates, vision::TimePoint captured) const
 {
-  Detection result;
+  vision::Detection result;
   result.observation.captured = captured;
   if (candidates.size() != 1) {
     result.status = candidates.empty() ? "NO_PANEL" : "MULTIPLE_PANELS";
@@ -123,4 +122,4 @@ Detection Solver::solve_panel(std::vector<Armor> candidates, TimePoint captured)
   return result;
 }
 
-}  // namespace vision
+}  // namespace armor

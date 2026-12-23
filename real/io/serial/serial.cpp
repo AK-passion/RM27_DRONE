@@ -1,5 +1,8 @@
 // 中文导读（serial）：UART 读写、后台收包和 AK 帧校验解码。
 #include "io/serial/serial.hpp"
+#include "tasks/planning/planner.hpp"
+#include "tools/logger.hpp"
+#include "tools/math_utils.hpp"
 
 #include "tools/config.hpp"
 #include <cmath>
@@ -35,7 +38,7 @@ speed_t baud_rate(int baud)
 }
 
 // 姿态和速度取自同一包。无效包不覆盖差分所需的上一次合法采样。
-bool update_state(rm_drone::FlightState &state, const RxPacket &packet)
+bool update_state(FlightState &state, const RxPacket &packet)
 {
   const auto &q = packet.ned_from_body_wxyz;
   Eigen::Quaterniond attitude(q[0], q[1], q[2], q[3]);
@@ -48,7 +51,7 @@ bool update_state(rm_drone::FlightState &state, const RxPacket &packet)
   const double yaw = std::atan2(forward.y(), forward.x());
   const double dt = (packet.sample_timestamp_ns - state.sample_timestamp_ns) * 1e-9;
   state.yaw_rate = state.sample_timestamp_ns && dt <= 0.1 ?
-    std::remainder(yaw - state.yaw, 2 * M_PI) / dt : 0;
+    std::remainder(yaw - state.yaw, rm_drone::kTwoPi) / dt : 0;
   state.yaw = yaw;
   state.ned_from_frd = attitude;
   state.sample_timestamp_ns = packet.sample_timestamp_ns;
@@ -69,11 +72,11 @@ Serial::Serial(const YAML::Node &serial)
 {
 }
 
-rm_drone::FlightState Serial::state()
+FlightState Serial::state()
 {
   bool lost = false;
   while (auto batch = try_read_state()) {
-    const auto received = rm_drone::TimePoint(std::chrono::duration_cast<rm_drone::TimePoint::duration>(
+    const auto received = FlightState::TimePoint(std::chrono::duration_cast<FlightState::TimePoint::duration>(
       std::chrono::nanoseconds(batch->received_at_ns)));
     for (const auto &packet : batch->packets) {
       latest_.valid = update_state(latest_, packet);
@@ -188,6 +191,32 @@ Serial::FlightStateBatch Serial::read_state_for(std::chrono::milliseconds timeou
   auto batch = pending_batches_.pop_for(timeout);
   if (!batch) throw std::runtime_error("No valid state packet before timeout");
   return std::move(*batch);
+}
+
+void Serial::send_reference(const std::optional<planning::MotionReference> &reference)
+{
+  TxPacket packet;  // 默认 Alive=1、Control=0，无效参考不会沿用旧指令
+  if (reference) {
+    packet.vx = static_cast<float>(reference->vx);
+    packet.vy = static_cast<float>(reference->vy);
+    packet.z = static_cast<float>(reference->z);
+    packet.yaw = static_cast<float>(reference->yaw);
+    packet.orgpi_flags |= kControl;
+  }
+  send_logged(packet);
+}
+
+void Serial::send_shutdown()
+{
+  send_logged(TxPacket{0, 0, 0, 0, 0});
+}
+
+void Serial::send_logged(const TxPacket &packet)
+{
+  send(packet);
+  tools::log(std::cout, "[TX] Alive=", bool(packet.orgpi_flags & kAlive),
+    " Control=", bool(packet.orgpi_flags & kControl),
+    tools::motion_fields(packet.vx, packet.vy, packet.z, packet.yaw));
 }
 
 void Serial::send(const TxPacket &packet)

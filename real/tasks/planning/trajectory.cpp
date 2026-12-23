@@ -1,16 +1,16 @@
 #include "tasks/planning/trajectory.hpp"
 
 #include "tools/config.hpp"
+#include "tools/math_utils.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
-namespace rm_drone
+namespace planning
 {
 
 namespace
 {
-constexpr double kTwoPi = 6.283185307179586;
 constexpr double kMinDuration = 0.1;
 constexpr double kMaxDuration = 30.0;
 constexpr int kMaxAttempts = 33;
@@ -65,7 +65,7 @@ Trajectory::Trajectory(const MotionState & start, const MotionState & goal, doub
 
   // 航向沿最短角差展开，两端角加速度取零。
   Eigen::Vector4d dp, dv, da;
-  dp << goal.position - start.position, std::remainder(goal.yaw - start.yaw, kTwoPi);
+  dp << goal.position - start.position, std::remainder(goal.yaw - start.yaw, rm_drone::kTwoPi);
   dv << goal.velocity * T, goal.yaw_rate * T;
   da << goal.acceleration * (T * T), 0.0;
   // 扣除低阶项在 u=1 的贡献，直接解剩余三个终点条件。
@@ -85,7 +85,7 @@ MotionState Trajectory::sample(double t) const
 
 MotionLimits loadMotionLimits(const YAML::Node &config)
 {
-  const auto section = configSection(config, "planning");
+  const auto section = rm_drone::configSection(config, "planning");
   const auto limit = [&](const char *key) {return tools::read<double>(section, key);};
   return {limit("max_velocity_xy"), limit("max_velocity_z"),
           limit("max_acceleration_xy"), limit("max_acceleration_z"),
@@ -107,7 +107,7 @@ TrajectoryPlanner::TrajectoryPlanner(const MotionLimits & limits) : limits_(limi
 double TrajectoryPlanner::estimateDuration(const MotionState & start, const MotionState & goal) const
 {
   const Eigen::Vector3d delta = goal.position - start.position;
-  const double angle = std::remainder(goal.yaw - start.yaw, kTwoPi);
+  const double angle = std::remainder(goal.yaw - start.yaw, rm_drone::kTwoPi);
   return std::max({kMinDuration, delta.head<2>().norm() / limits_.max_velocity_xy,
     std::abs(delta.z()) / limits_.max_velocity_z, std::abs(angle) / limits_.max_yaw_rate});
 }
@@ -153,4 +153,4 @@ std::optional<Trajectory> TrajectoryPlanner::plan(
   return std::nullopt;
 }
 
-}  // namespace rm_drone
+}  // namespace planning

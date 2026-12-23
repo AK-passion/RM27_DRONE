@@ -8,8 +8,8 @@
 #include <Eigen/Geometry>
 #include <yaml-cpp/yaml.h>
 
-#include "tools/camera_calibration.hpp"
-#include "tools/types.hpp"
+#include "io/camera/calibration.hpp"
+#include "tasks/armor/armor.hpp"
 
 namespace strike
 {
@@ -32,8 +32,8 @@ bool loadTargetConfig(const YAML::Node & root, TargetConfig & config);
 struct TargetState
 {
   bool valid{false};
-  rm_drone::Vec3 position{rm_drone::Vec3::Zero()};  // local frame
-  rm_drone::Vec3 normal{rm_drone::Vec3::UnitX()};   // outward armor normal, local frame
+  Eigen::Vector3d position{Eigen::Vector3d::Zero()};  // local frame
+  Eigen::Vector3d normal{Eigen::Vector3d::UnitX()};   // outward armor normal, local frame
   double stamp_s{-1.0};                             // image timestamp
   int frames{0};
   double distance_m{0.0};
@@ -43,12 +43,12 @@ struct TargetState
 class TargetTracker
 {
 public:
-  TargetTracker(const TargetConfig & config, const rm_drone::CameraCalibration & calibration);
+  TargetTracker(const TargetConfig & config, const io::CameraCalibration & calibration);
 
   // `local_from_body` is the local<-body pose at image time. `now_s` is
   // the host monotonic time used for diagnostics; the state timestamp remains
   // the image timestamp.
-  void update(const rm_drone::ArmorDetectionArray & detections,
+  void update(const armor::ArmorDetectionArray & detections,
     const Eigen::Isometry3d & local_from_body, double now_s);
 
   const TargetState & state() const {return state_;}

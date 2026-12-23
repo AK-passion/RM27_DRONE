@@ -1,6 +1,6 @@
 # RM27 DRONE
 
-无人机实机上位机工程，使用 C++17，不依赖 ROS 2 和 Gazebo。通过 USB 相机采集图像，通过 UART 接收飞控状态，按 ArUco 相对位姿生成五次多项式轨迹。
+无人机实机上位机工程，使用 C++17，不依赖 ROS 2 和 Gazebo。通过 USB 相机采集图像，通过 UART 接收飞控状态，按 ArUco 或固定机库装甲板的相对位姿生成五次多项式轨迹。
 
 ## 项目结构
 
@@ -8,15 +8,15 @@
 real/
 ├── src/             相机、串口、ArUco 观测及两个跟随入口
 ├── io/
-│   ├── camera/      USB 相机采集
-│   └── serial/      UART 通信与数据队列
+│   ├── camera/      USB 相机采集、标定参数读取
+│   └── serial/      UART 通信、飞控状态与指令打包
 ├── tasks/
 │   ├── vio/         保留的第三方 OpenVINS 源码，不参与构建
-│   ├── vision/      传统 CV、YOLO 检测及 PnP 解算
-│   ├── localization/ ArUco / AprilTag 相对位姿观测
+│   ├── armor/       装甲板检测（传统 CV 或 YOLO）及位姿解算
+│   ├── aruco/       ArUco 识别及相对位姿解算
 │   ├── planning/    滚动规划、五次多项式轨迹生成与采样
 │   └── strike/      独立编译的旧离线模块，未接入跟随程序
-├── tools/           标定参数读取、队列、CRC 等公共工具
+├── tools/           配置、日志、队列、视觉观测与可视化
 ├── calibration/     标定图像采集与离线标定
 ├── configs/         main.yaml 和 calibration.yaml
 ├── assets/          模型权重与许可

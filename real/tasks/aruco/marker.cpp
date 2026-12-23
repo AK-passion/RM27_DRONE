@@ -1,6 +1,6 @@
 // 中文导读（marker）：墙码识别与标记到相机的相对位姿求解。
 // 单目墙码定位：已知码边长和相机内参后，用角点求解标记相对相机的位姿。
-#include "tasks/localization/marker.hpp"
+#include "tasks/aruco/marker.hpp"
 
 #include "tools/config.hpp"
 #include <opencv2/imgproc.hpp>
@@ -11,7 +11,7 @@
 #include <opencv2/aruco.hpp>
 #include <opencv2/calib3d.hpp>
 
-namespace landing {
+namespace aruco {
 namespace {
 // OpenCV Rodrigues 向量转换成相机光学系下的刚体位姿。
 Eigen::Isometry3d camera_pose(const cv::Vec3d &r_vec, const cv::Vec3d &t_vec)
@@ -46,15 +46,15 @@ MarkerConfig loadMarkerConfig(const YAML::Node &config)
   return marker;
 }
 
-MarkerDetector::MarkerDetector(const std::string &path)
-  : MarkerDetector(tools::load(path)) {}
+Detector::Detector(const std::string &path)
+  : Detector(tools::load(path)) {}
 
-MarkerDetector::MarkerDetector(const YAML::Node &config)
-  : marker_(loadMarkerConfig(config)), cal_(rm_drone::loadCameraCalibration(config)) {}
+Detector::Detector(const YAML::Node &config)
+  : marker_(loadMarkerConfig(config)), cal_(io::loadCameraCalibration(config)) {}
 
-rm_drone::Detection MarkerDetector::detect(const cv::Mat &image, rm_drone::TimePoint captured) const
+vision::Detection Detector::detect(const cv::Mat &image, vision::TimePoint captured) const
 {
-  rm_drone::Detection result;
+  vision::Detection result;
   result.observation.captured = captured;
   result.id = marker_.id;
   const char *status = "NO_MARKER";
@@ -149,4 +149,4 @@ std::optional<MarkerObservation> detect_marker(
   return observation;
 }
 
-}  // namespace landing
+}  // namespace aruco

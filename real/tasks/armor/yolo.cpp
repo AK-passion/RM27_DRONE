@@ -1,6 +1,6 @@
 // 中文导读（yolo_detector）：加载模型并执行目标检测推理。
 // YOLO 后端实现：可用能力由构建时的 OpenVINO 支持和运行配置决定。
-#include "tasks/vision/yolo.hpp"
+#include "tasks/armor/yolo.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +13,7 @@
 #include <openvino/core/preprocess/pre_post_process.hpp>
 #endif
 
-namespace rm_drone
+namespace armor
 {
 struct YoloDetector::Impl
 {
@@ -61,7 +61,7 @@ YoloDetector::YoloDetector(const std::string & model, const std::string & device
 #else
   (void)model;
   (void)device;
-  throw std::runtime_error("OpenVINO was not found when building rm_drone_vision; install its C++ runtime and rebuild, or select detector:=traditional");
+  throw std::runtime_error("OpenVINO unavailable in rm_armor. Rebuild with OpenVINO or set vision.use_traditional to true.");
 #endif
 }
 
@@ -97,9 +97,9 @@ std::vector<YoloDetection> YoloDetector::Detect(const cv::Mat & bgr)
   throw std::runtime_error("YOLO backend unavailable");
 #endif
 }
-}  // namespace rm_drone
+}  // namespace armor
 
-namespace rm_drone
+namespace armor
 {
 std::vector<YoloDetection> DecodeYolo11(
   const cv::Mat & channels, cv::Size image_size, double scale,
@@ -195,4 +195,4 @@ std::vector<YoloDetection> DecodeYolo11(
   }
   return result;
 }
-}  // namespace rm_drone
+}  // namespace armor

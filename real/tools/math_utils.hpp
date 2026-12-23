@@ -6,12 +6,13 @@
 
 #include <Eigen/Geometry>
 
-#include "tools/types.hpp"
-
 namespace rm_drone
 {
 
-inline double yawOf(const Quat & q)
+inline constexpr double kPi = 3.14159265358979323846;
+inline constexpr double kTwoPi = 2 * kPi;
+
+inline double yawOf(const Eigen::Quaterniond & q)
 {
   return std::atan2(
     2.0 * (q.w() * q.z() + q.x() * q.y()),
@@ -20,8 +21,8 @@ inline double yawOf(const Quat & q)
 
 inline double wrapPi(double a)
 {
-  while (a > M_PI) {a -= 2.0 * M_PI;}
-  while (a < -M_PI) {a += 2.0 * M_PI;}
+  while (a > kPi) {a -= kTwoPi;}
+  while (a < -kPi) {a += kTwoPi;}
   return a;
 }
 

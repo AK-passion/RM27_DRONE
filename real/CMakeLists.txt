@@ -32,7 +32,7 @@ endif()
 # Core non-ROS modules. Include root is real/ so headers use "tasks/...".
 # ---------------------------------------------------------------------------
 add_library(rm_planning STATIC tasks/planning/trajectory.cpp tasks/planning/planner.cpp)
-target_include_directories(rm_planning PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(rm_planning PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(rm_planning PUBLIC Eigen3::Eigen yaml-cpp)
 
 # 相机内参离线标定，不依赖串口或桌面环境。
@@ -41,23 +41,23 @@ target_include_directories(calibrate_camera PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} 
 target_link_libraries(calibrate_camera PRIVATE yaml-cpp ${OpenCV_LIBS})
 
 # 两条视觉链路共用标定读取，彼此独立。
-add_library(rm_calibration STATIC tools/camera_calibration.cpp)
+add_library(rm_calibration STATIC io/camera/calibration.cpp)
 target_include_directories(rm_calibration PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(rm_calibration PUBLIC ${OpenCV_LIBS} Eigen3::Eigen yaml-cpp)
 
-add_library(rm_marker STATIC tasks/localization/marker.cpp)
-target_link_libraries(rm_marker PUBLIC rm_calibration)
+add_library(rm_aruco STATIC tasks/aruco/marker.cpp)
+target_link_libraries(rm_aruco PUBLIC rm_calibration)
 
-add_library(rm_vision STATIC
-  tasks/vision/yolo.cpp
-  tasks/vision/detector.cpp
-  tasks/vision/solver.cpp)
-target_link_libraries(rm_vision PUBLIC rm_calibration)
+add_library(rm_armor STATIC
+  tasks/armor/yolo.cpp
+  tasks/armor/detector.cpp
+  tasks/armor/solver.cpp)
+target_link_libraries(rm_armor PUBLIC rm_calibration)
 if(RM_ENABLE_OPENVINO)
   find_package(OpenVINO QUIET COMPONENTS Runtime)
   if(OpenVINO_FOUND)
-    target_compile_definitions(rm_vision PRIVATE RM_HAVE_OPENVINO)
-    target_link_libraries(rm_vision PRIVATE openvino::runtime)
+    target_compile_definitions(rm_armor PRIVATE RM_HAVE_OPENVINO)
+    target_link_libraries(rm_armor PRIVATE openvino::runtime)
     message(STATUS "OpenVINO found: YOLO11 armor backend enabled")
   else()
     message(WARNING "OpenVINO not found: only the traditional light-bar armor backend is available")
@@ -69,7 +69,7 @@ add_library(rm_strike STATIC
   tasks/strike/target_tracker.cpp
   tasks/strike/strike.cpp)
 target_include_directories(rm_strike PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(rm_strike PUBLIC rm_vision yaml-cpp)
+target_link_libraries(rm_strike PUBLIC rm_armor yaml-cpp)
 
 add_library(rm_visual_debug STATIC tools/visual_debug.cpp)
 target_link_libraries(rm_visual_debug PUBLIC rm_telemetry rm_planning Threads::Threads)
@@ -86,9 +86,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 add_executable(traj_test src/traj_test.cpp)
-target_link_libraries(traj_test PRIVATE rm_marker)
+target_link_libraries(traj_test PRIVATE rm_aruco)
 add_executable(armor_test src/armor_test.cpp)
-target_link_libraries(armor_test PRIVATE rm_vision)
+target_link_libraries(armor_test PRIVATE rm_armor)
 foreach(app traj_test armor_test)
   target_link_libraries(${app} PRIVATE rm_camera rm_planning rm_visual_debug)
   if(TARGET rm_serial)
@@ -106,7 +106,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(camera_test PRIVATE rm_camera rm_telemetry)
 
   add_executable(aruco_test src/aruco_test.cpp)
-  target_link_libraries(aruco_test PRIVATE rm_camera rm_marker rm_visual_debug)
+  target_link_libraries(aruco_test PRIVATE rm_camera rm_aruco rm_visual_debug)
 
   add_executable(serial_test src/serial_test.cpp)
   target_link_libraries(serial_test PRIVATE rm_serial rm_telemetry)
@@ -114,7 +114,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   install(TARGETS capture camera_test aruco_test serial_test RUNTIME DESTINATION bin)
 endif()
 
-install(TARGETS calibrate_camera rm_planning rm_calibration rm_vision rm_marker rm_strike
+install(TARGETS calibrate_camera rm_planning rm_calibration rm_armor rm_aruco rm_strike
   RUNTIME DESTINATION bin
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib)

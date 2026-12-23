@@ -12,6 +12,19 @@ cmake --build real/build --target traj_test --parallel 1
 
 **Linux 下两个跟随程序都会打开串口。** 只想查看 ArUco 位姿时，使用不打开串口的 `aruco_test`。非 Linux 构建的跟随入口只输出参考值，按静止、水平朝北、NED z 为 0 处理。
 
+## 跟随程序的代码入口
+
+两个入口各自管理视觉线程、50 Hz 控制循环和退出收尾。阅读时可以从下表第一行往下跟。
+
+| 环节 | 代码位置 | 职责 |
+|---|---|---|
+| 获取观测 | `src/traj_test.cpp` 或 `src/armor_test.cpp` | 分别调用 `aruco::Detector` 或 `armor::Detector` 和 `armor::Solver` |
+| 传递观测 | `tools/vision_types.hpp` | 视觉线程提交每帧结果。同轮收到无效帧和有效帧时，本轮撤销控制，下一轮可重新使用最新有效观测 |
+| 获取反馈 | `io/serial/serial.cpp` | `Serial::state()` 返回 `io::FlightState`，包含 FRD 到 NED 的姿态及 NED 速度和 z |
+| 规划与采样 | `tasks/planning/planner.cpp` | `update()` 检查时效并滚动规划，`sample()` 返回可选的 `planning::MotionReference` |
+| 发送 | `io/serial/serial.cpp` | `send_reference()` 打包并记录发送值，空参考只发 Alive。退出时 `send_shutdown()` 发全零标志 |
+| 预览 | `tools/visual_debug.cpp` | 独立线程消费图像和轨迹快照，绘制预览并发布到 Foxglove |
+
 ## 坐标和目标
 
 - 所有机体系均采用 FRD。相机画面先旋转 180°，再用 `camera.T_body_from_camera` 把光学系（右、下、前）转换成 FRD。光心在机体前 5 cm、下 1 cm，镜头下俯 15°。

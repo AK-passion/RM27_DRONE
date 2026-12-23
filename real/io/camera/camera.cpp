@@ -1,7 +1,7 @@
 // 中文导读（camera）：后台采集 USB 相机最新帧并附带采集时间戳。
 // Linux 直接使用 V4L2 取帧并读取缓冲时间戳；其他平台退回 OpenCV VideoCapture。
 // 采集实现：只保留最新帧以限制延迟，采集线程的异常在读取端重新抛出。
-#include "tools/log_timestamp.hpp"
+#include "tools/logger.hpp"
 #include "io/camera/camera.hpp"
 #include "tools/config.hpp"
 
@@ -232,8 +232,7 @@ struct Camera::Impl {
     ++dropped_frames;
     const auto now = std::chrono::steady_clock::now();
     if (now >= next_warning) {
-      std::cerr << tools::log_timestamp() << "Camera: skipping bad frame (" << reason << "), total dropped: "
-                << dropped_frames << '\n';
+      tools::log(std::cerr, "Camera: skipping bad frame (", reason, "), total dropped: ", dropped_frames);
       next_warning = now + std::chrono::seconds(2);
     }
     return false;

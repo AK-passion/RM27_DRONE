@@ -9,7 +9,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace rm_drone
+namespace armor
 {
 struct YoloStats
 {
@@ -54,4 +54,4 @@ private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
-}  // namespace rm_drone
+}  // namespace armor

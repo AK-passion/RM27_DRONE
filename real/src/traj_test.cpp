@@ -1,12 +1,12 @@
 // ArUco 跟随。Linux 下启动后自动连接串口。
 #include "io/camera/camera.hpp"
 #include "io/serial/serial.hpp"
-#include "tasks/localization/marker.hpp"
+#include "tasks/aruco/marker.hpp"
 #include "tasks/planning/planner.hpp"
 #include "tools/config.hpp"
 #include "tools/exiter.hpp"
-#include "tools/log_timestamp.hpp"
-#include "tools/thread_safe_queue.hpp"
+#include "tools/logger.hpp"
+#include "tools/vision_types.hpp"
 #include "tools/visual_debug.hpp"
 
 #include <atomic>
@@ -24,17 +24,17 @@ try {
   const auto config = tools::load(tools::config_path(argc, argv));
   tools::Exiter exiter;
   cv::setNumThreads(2);
-  landing::MarkerDetector detector(config);
-  rm_drone::Planner planner(config);
+  aruco::Detector detector(config);
+  planning::Planner planner(config);
   io::Camera camera(config["camera"], io::Camera::Output::Gray);
 #ifdef RM_DRONE_LINUX_UART
   io::Serial serial(config["serial"]);
-  std::cerr << tools::log_timestamp() << "UART: automatic tracking enabled\n";
+  tools::log(std::cerr, "UART: automatic tracking enabled");
 #endif
   tools::VisualDebug debug(config, "traj_test", detector.calibration(), planner.standoff());
 
   // 视觉线程只提交观测。无效帧也要入队，避免丢失目标后继续执行旧轨迹。
-  tools::ThreadSafeQueue<rm_drone::Observation> observations(8);
+  vision::ObservationQueue observations;
   std::atomic<bool> stop{false};
   std::thread vision_thread([&] {
     try {
@@ -52,34 +52,26 @@ try {
     }
   });
 
-  rm_drone::Observation target;
   std::exception_ptr failure;
   auto tick = Clock::now();
   try {
     while (!exiter.exit()) {
-      // 同轮出现无效帧就撤销本轮控制，仍保留最新观测供下一轮使用。
-      bool lost = false;
-      while (auto obs = observations.pop_for(0ms)) {
-        lost |= !obs->valid();
-        target = std::move(*obs);
-      }
+      const auto target = observations.latest();
 #ifdef RM_DRONE_LINUX_UART
       const auto state = serial.state();
 #else
-      rm_drone::FlightState state;  // 无串口平台仅按静止、水平朝北预览
+      io::FlightState state;  // 无串口平台仅按静止、水平朝北预览
       state.received = target.captured;
       state.valid = true;
 #endif
       const auto now = Clock::now();
-      if (lost) planner.reset();
-      else planner.update(target, state, now, tick);
-
-      const auto packet = io::make_packet(planner.sample(now));
+      planner.update(target, state, now, tick);
+      const auto reference = planner.sample(now);
 #ifdef RM_DRONE_LINUX_UART
-      serial.send(packet);
-      io::log_command(packet, true);
+      serial.send_reference(reference);
 #else
-      io::log_command(packet, false);
+      const auto r = reference.value_or(planning::MotionReference{});
+      tools::log(std::cout, "[REF only]", tools::motion_fields(r.vx, r.vy, r.z, r.yaw));
 #endif
       debug.publish(state, planner.trajectory());
 
@@ -96,9 +88,7 @@ try {
   vision_thread.join();
 #ifdef RM_DRONE_LINUX_UART
   try {
-    const io::TxPacket end{0, 0, 0, 0, 0};
-    serial.send(end);
-    io::log_command(end, true);
+    serial.send_shutdown();
   } catch (...) {
     if (!failure) failure = std::current_exception();
   }
@@ -106,6 +96,6 @@ try {
   if (failure) std::rethrow_exception(failure);
   return 0;
 } catch (const std::exception &e) {
-  std::cerr << tools::log_timestamp() << "traj_test: " << e.what() << '\n';
+  tools::log(std::cerr, "traj_test: ", e.what());
   return 1;
 }

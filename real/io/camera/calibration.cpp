@@ -1,16 +1,17 @@
-// 中文导读（camera_calibration）：读取相机内参、畸变和安装外参。
+// 中文导读（calibration）：读取相机内参、畸变和安装外参。
 // 标定读取实现：配置中的相机参数用于图像投影及相机与机体间的转换。
-#include "tools/camera_calibration.hpp"
+#include "io/camera/calibration.hpp"
 
 #include "tools/config.hpp"
 
 #include <cmath>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include <opencv2/calib3d.hpp>
 
-namespace rm_drone
+namespace io
 {
 namespace
 {
@@ -77,7 +78,7 @@ bool readTransform(const YAML::Node & storage, const char * key, Eigen::Isometry
 
 CameraCalibration loadCameraCalibration(const YAML::Node &config)
 {
-  const auto storage = configSection(config, "camera");
+  const auto storage = rm_drone::configSection(config, "camera");
   if (tools::read<std::string>(storage, "camera_model") != "pinhole" ||
       tools::read<std::string>(storage, "distortion_model") != "radtan")
     throw std::invalid_argument("Expected camera model pinhole/radtan");
@@ -103,4 +104,4 @@ CameraCalibration loadCameraCalibration(const YAML::Node &config)
   return cal;
 }
 
-}  // namespace rm_drone
+}  // namespace io

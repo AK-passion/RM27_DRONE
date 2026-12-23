@@ -1,13 +1,16 @@
 #include "tasks/planning/planner.hpp"
 #include "tools/config.hpp"
-#include "tools/log_timestamp.hpp"
+#include "tools/math_utils.hpp"
+#include "io/serial/flight_state.hpp"
+#include "tools/vision_types.hpp"
+#include "tools/logger.hpp"
 
 #include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
 
-namespace rm_drone {
+namespace planning {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
@@ -19,7 +22,7 @@ Planner::Planner(const YAML::Node &config)
     throw std::invalid_argument("Invalid standoff_m");
 }
 
-void Planner::update(const Observation &target, const FlightState &state, TimePoint now, TimePoint tick)
+void Planner::update(const vision::Observation &target, const io::FlightState &state, TimePoint now, TimePoint tick)
 {
   // 每次发送前检查，不能等到下一个规划周期。当前只比较时间窗，不做姿态插值。
   if (!target.valid() || !state.fresh(now) || now - target.captured > 150ms ||
@@ -43,7 +46,7 @@ void Planner::update(const Observation &target, const FlightState &state, TimePo
 
   // 每段以当前机体为原点、轴向与 NED 一致。机头朝目标中心，停在板面外法线上。
   const auto &pose = *target.body_from_target;
-  const Vec3 center = state.ned_from_frd * pose.translation();
+  const Eigen::Vector3d center = state.ned_from_frd * pose.translation();
   MotionState goal;
   goal.position = center + standoff_ * (state.ned_from_frd * pose.linear().col(2));
   goal.yaw = center.head<2>().norm() > 1e-4 ? std::atan2(center.y(), center.x()) : state.yaw;
@@ -54,10 +57,8 @@ void Planner::update(const Observation &target, const FlightState &state, TimePo
   started_ = now;
   next_plan_ = tick + 100ms;
   origin_z_ = state.z;
-  std::cout << tools::log_timestamp() << "[PLAN] ok=" << valid()
-            << " plan_ms=" << std::fixed << std::setprecision(3) << ms
-            << " goal_NED_m=(" << goal.position.transpose() << ")"
-            << " start=" << (resume ? "reference" : "feedback") << '\n';
+  tools::log(std::cout, "[PLAN] ok=", valid(), " plan_ms=", std::fixed, std::setprecision(3), ms,
+    " goal_NED_m=(", goal.position.transpose(), ")", " start=", resume ? "reference" : "feedback");
 }
 
 std::optional<MotionReference> Planner::sample(TimePoint now)
@@ -70,6 +71,6 @@ std::optional<MotionReference> Planner::sample(TimePoint now)
     reset();
     return std::nullopt;
   }
-  return MotionReference{s.velocity.x(), s.velocity.y(), z, std::remainder(s.yaw, 2 * M_PI)};
+  return MotionReference{s.velocity.x(), s.velocity.y(), z, std::remainder(s.yaw, rm_drone::kTwoPi)};
 }
-}  // namespace rm_drone
+}  // namespace planning
