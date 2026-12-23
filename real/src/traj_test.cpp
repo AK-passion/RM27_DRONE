@@ -29,6 +29,20 @@ try {
   io::Camera camera(config["camera"], io::Camera::Output::Gray);
 #ifdef RM_DRONE_LINUX_UART
   io::Serial serial(config["serial"]);
+  // 仅用于漂移观测。首个有效反馈定义原点，丢码或撤销 Control 不重置积分。
+  tools::VisualDebug::TrackPoint track;
+  io::FlightState previous;
+  const auto integrate = [&](const io::FlightState &sample) {
+    if (previous.valid) {
+      const auto ns = sample.sample_timestamp_ns - previous.sample_timestamp_ns;
+      if (ns > 100000000) {
+        ++track.gaps;  // 超过 100 ms 缺失区间不外推
+      } else if (ns > 0) {
+        track.ne += (previous.velocity + sample.velocity).head<2>() * (0.5e-9 * ns);
+      }
+    }
+    previous = sample;
+  };
   tools::log(std::cerr, "UART: automatic tracking enabled");
 #endif
   tools::VisualDebug debug(config, "traj_test", detector.calibration(), planner.standoff());
@@ -58,7 +72,7 @@ try {
     while (!exiter.exit()) {
       const auto target = observations.latest();
 #ifdef RM_DRONE_LINUX_UART
-      const auto state = serial.state();
+      const auto state = serial.state(integrate);
 #else
       io::FlightState state;  // 无串口平台仅按静止、水平朝北预览
       state.received = target.captured;
@@ -69,11 +83,12 @@ try {
       const auto reference = planner.sample(now);
 #ifdef RM_DRONE_LINUX_UART
       serial.send_reference(reference);
+      debug.publish(state, planner.trajectory(), track);
 #else
       const auto r = reference.value_or(planning::MotionReference{});
       tools::log(std::cout, "[REF only]", tools::motion_fields(r.vx, r.vy, r.z, r.yaw));
-#endif
       debug.publish(state, planner.trajectory());
+#endif
 
       // 50 Hz 采样发送，超时不追发。10 Hz 重规划由 Planner 管理。
       tick += 20ms;

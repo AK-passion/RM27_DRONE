@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -52,7 +53,8 @@ class Serial {
   std::optional<FlightStateBatch> try_read_state();
   FlightStateBatch read_state_for(std::chrono::milliseconds timeout);
   // 主循环单消费者接口。与 read_state 系列共用队列，不应交替读取。
-  FlightState state();
+  // 可选回调在调用线程按顺序访问每个有效样本，包括同批次中间包。
+  FlightState state(const std::function<void(const FlightState &)> &on_sample = {});
   // 原始接口供独立串口诊断使用，不向 CSV 混入控制日志。
   void send(const TxPacket &packet);
   // 跟随程序专用。空参考只发送 Alive，退出时发送全零标志。

@@ -349,7 +349,7 @@ struct Telemetry::Impl {
   }
 
 
-  void publish_scene(const std::vector<SceneBox> &boxes, const std::string &frame, const ScenePath &path)
+  void publish_scene(const std::vector<SceneBox> &boxes, const std::string &frame, std::initializer_list<SceneLine> lines)
   {
     if (!visual_scene)
       visual_scene.emplace(checked(msg::SceneUpdateChannel::create("/vision/scene")));
@@ -397,13 +397,14 @@ struct Telemetry::Impl {
         entity.lines.push_back(std::move(line));
       }
     }
-    if (path.size() > 1) {
+    for (const auto &[path, color] : lines) {
+      if (path.size() < 2) continue;
       msg::LinePrimitive line;
       line.type = msg::LinePrimitive::LineType::LINE_STRIP;
       line.pose = msg::Pose{msg::Vector3{}, msg::Quaternion{0, 0, 0, 1}};
       line.thickness = 3;
       line.scale_invariant = true;
-      line.color = msg::Color{0, 0.85, 1, 1};
+      line.color = msg::Color{color[0], color[1], color[2], color[3]};
       for (const auto &p : path) line.points.push_back({p[0], p[1], p[2]});
       entity.lines.push_back(std::move(line));
     }
@@ -567,12 +568,12 @@ void Telemetry::publish(const cv::Mat &image, Fields fields,
 #endif
 }
 
-void Telemetry::publish_scene(const std::vector<SceneBox> &boxes, const std::string &frame, const ScenePath &path)
+void Telemetry::publish_scene(const std::vector<SceneBox> &boxes, const std::string &frame, std::initializer_list<SceneLine> lines)
 {
 #ifdef RM_HAVE_FOXGLOVE
   if (!impl_) return;
   try {
-    impl_->publish_scene(boxes, frame, path);
+    impl_->publish_scene(boxes, frame, lines);
   } catch (const std::exception &e) {
     tools::log(std::cerr, "Debug scene disabled: ", e.what());
     impl_.reset();

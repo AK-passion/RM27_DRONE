@@ -2,6 +2,8 @@
 #include "tools/config.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 namespace tools {
@@ -19,6 +21,10 @@ struct ScenePreview
   double width{}, height{};
   std::optional<Eigen::Isometry3d> pending_frd;
 
+  Telemetry::ScenePath trail;
+  unsigned last_gaps{};
+  std::optional<VisualDebug::TrackPoint> track;
+
   void publish(Telemetry &telemetry, const CameraCalibration &cal,
                const std::optional<Eigen::Quaterniond> &attitude,
                const std::optional<planning::Trajectory> &plan, double standoff)
@@ -35,6 +41,26 @@ struct ScenePreview
     // 仅转换显示的世界坐标轴：东、北、上 = 东、北、负下。机体轴保持 FRD。
     Eigen::Isometry3d enu_from_ned = Eigen::Isometry3d::Identity();
     enu_from_ned.linear() << 0, 1, 0, 1, 0, 0, 0, 0, -1;
+    Telemetry::ScenePath home;
+    if (track) {
+      const double east = track->ne.y(), north = track->ne.x();
+      enu_from_ned.translation() = Eigen::Vector3d(east, north, 0);
+      // 断流后另起一段，避免画出不存在的航迹。只限制显示长度，不重置积分。
+      if (track->gaps != last_gaps) trail.clear();
+      last_gaps = track->gaps;
+      if (trail.empty() || std::hypot(east - trail.back()[0], north - trail.back()[1]) >= 0.005) {
+        if (trail.size() >= 2000) trail.erase(trail.begin());
+        trail.push_back({east, north, 0});
+      }
+      // 橙色箭头由飞机指回原点，箭头大小随距离缩小。
+      const double distance = track->ne.norm();
+      if (distance > 1e-6) {
+        const double k = std::min(0.25, 0.18 / distance);
+        home = {{east, north, 0}, {0, 0, 0},
+                {k*(east - 0.45*north), k*(north + 0.45*east), 0}, {0, 0, 0},
+                {k*(east + 0.45*north), k*(north - 0.45*east), 0}};
+      }
+    }
     const Eigen::Isometry3d enu_from_body = enu_from_ned * *attitude;
     // 只在新观测到达后转换一次，丢码后不让旧模型随飞机转动。
     if (pending_frd) {
@@ -42,6 +68,8 @@ struct ScenePreview
       pending_frd.reset();
     }
     auto scene = body_scene(cal, enu_from_body);
+    if (track) scene.push_back(scene_box(Eigen::Isometry3d::Identity(),
+      {0.06, 0.06, 0.02}, {1, 0.5, 0, 1}, false));
     const bool fresh = marker && detected && now - last_seen <= 200ms;
     if (marker && now - last_seen <= 500ms) {
       auto box = scene_box(*marker, {width, height, 0.002}, {0.95, 0.95, 0.95, 1});
@@ -65,7 +93,8 @@ struct ScenePreview
         path.push_back({point.x(), point.y(), point.z()});
       }
     }
-    telemetry.publish_scene(scene, "enu", path);
+    telemetry.publish_scene(scene, "enu", {{path, {0, 0.85, 1, 1}},
+      {trail, {0.75, 0.4, 1, 1}}, {home, {1, 0.5, 0, 1}}});
   }
 };
 }  // namespace
@@ -99,7 +128,8 @@ void VisualDebug::publish(cv::Mat image, vision::Detection detection, double det
 }
 
 void VisualDebug::publish(const io::FlightState &state,
-                          const std::optional<planning::Trajectory> &plan)
+                          const std::optional<planning::Trajectory> &plan,
+                          std::optional<TrackPoint> track)
 {
   if (!worker_.joinable()) return;
   if (stop_ && failure_) std::rethrow_exception(failure_);
@@ -107,11 +137,12 @@ void VisualDebug::publish(const io::FlightState &state,
   if (state.sample_timestamp_ns && state.fresh(Clock::now())) {
     scene.attitude = state.ned_from_frd;
     scene.trajectory = plan;
+    scene.track = track;
   }
   scenes_.push(std::move(scene));
 }
 
-void VisualDebug::publish_frame(Frame &frame)
+void VisualDebug::publish_frame(Frame &frame, const std::optional<TrackPoint> &track)
 {
   auto &image = frame.image;
   const auto &d = frame.detection;
@@ -154,7 +185,18 @@ void VisualDebug::publish_frame(Frame &frame)
   label(22, d.id < 0 ? "Hangar   " + d.status : cv::format("%s   target ID %d", d.status.c_str(), d.id));
   label(44, quality);
   label(66, cv::format("detect %.1f ms   age %.1f ms", frame.detect_ms, age_ms));
-  telemetry_.publish(image, {{"target_id", double(d.id)}, {"detected", detected ? 1.0 : 0.0}}, pose, true);
+  if (track) {
+    const auto &ne = track->ne;
+    label(88, cv::format("Home %.3f m   N %+.3f E %+.3f   gaps %u",
+                         ne.norm(), -ne.x(), -ne.y(), track->gaps));
+  }
+  // 首帧声明完整的曲线字段。没有新鲜反馈时 Telemetry 会略过非有限值，避免误报归零。
+  const double missing = std::numeric_limits<double>::quiet_NaN();
+  telemetry_.publish(image, {{"target_id", double(d.id)}, {"detected", detected ? 1.0 : 0.0},
+    {"home_n_m", track ? -track->ne.x() : missing},
+    {"home_e_m", track ? -track->ne.y() : missing},
+    {"home_distance_m", track ? track->ne.norm() : missing},
+    {"integration_gaps", track ? double(track->gaps) : missing}}, pose, true);
 }
 
 void VisualDebug::run()
@@ -174,12 +216,14 @@ void VisualDebug::run()
       }
     }
     if (Clock::now() >= scene.next) {
-      if (auto state = scenes_.pop_for(0ms))
+      if (auto state = scenes_.pop_for(0ms)) {
+        scene.track = state->track;
         scene.publish(telemetry_, cal_, state->attitude, state->trajectory, standoff_);
+      }
     }
     if (frame && Clock::now() >= next_preview) {
       next_preview = std::max(next_preview + 50ms, Clock::now());
-      publish_frame(*frame);
+      publish_frame(*frame, scene.track);
     }
   }
 }

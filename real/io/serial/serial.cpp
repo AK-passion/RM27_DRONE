@@ -72,7 +72,7 @@ Serial::Serial(const YAML::Node &serial)
 {
 }
 
-FlightState Serial::state()
+FlightState Serial::state(const std::function<void(const FlightState &)> &on_sample)
 {
   bool lost = false;
   while (auto batch = try_read_state()) {
@@ -81,6 +81,7 @@ FlightState Serial::state()
     for (const auto &packet : batch->packets) {
       latest_.valid = update_state(latest_, packet);
       latest_.received = received;
+      if (latest_.valid && on_sample) on_sample(latest_);
       lost |= !latest_.valid;
     }
   }

@@ -42,8 +42,12 @@ class Telemetry {
     bool axes = true;
   };
   using ScenePath = std::vector<std::array<double, 3>>;
+  struct SceneLine {
+    const ScenePath &points;
+    std::array<double, 4> color_rgba;
+  };
   void publish_scene(const std::vector<SceneBox> &boxes, const std::string &frame = "body",
-                     const ScenePath &path = {});
+                     std::initializer_list<SceneLine> lines = {});
 
  private:
   struct Impl;

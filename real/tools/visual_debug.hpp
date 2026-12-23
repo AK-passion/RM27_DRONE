@@ -63,7 +63,12 @@ class VisualDebug {
               const io::CameraCalibration &calibration, double standoff);
   ~VisualDebug();
   void publish(cv::Mat image, vision::Detection detection, double detect_ms);
-  void publish(const io::FlightState &state, const std::optional<planning::Trajectory> &plan);
+  struct TrackPoint {
+    Eigen::Vector2d ne = Eigen::Vector2d::Zero();  // 相对启动点的北、东位移，单位 m
+    unsigned gaps{};
+  };
+  void publish(const io::FlightState &state, const std::optional<planning::Trajectory> &plan,
+               std::optional<TrackPoint> track = std::nullopt);
 
  private:
   struct Frame {
@@ -74,10 +79,11 @@ class VisualDebug {
   struct Scene {
     std::optional<Eigen::Quaterniond> attitude;
     std::optional<planning::Trajectory> trajectory;
+    std::optional<TrackPoint> track;
   };
 
   void run();
-  void publish_frame(Frame &frame);
+  void publish_frame(Frame &frame, const std::optional<TrackPoint> &track);
   Telemetry telemetry_;
   io::CameraCalibration cal_;
   double standoff_;
