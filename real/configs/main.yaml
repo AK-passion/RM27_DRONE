@@ -11,6 +11,13 @@ traj_test:
   preview: true                         # 单独开启 Foxglove 标志位姿预览，不改变串口控制许可
   standoff_m: 0.30                       # 机体原点沿标志面外法线的距离
 
+# 固定机库标志，三轴共用的初始噪声假设，需根据实测调整。
+tracking:
+  process_variance_m2_s: 0.0025   # 相对位置预测方差增长率 m²/s
+  measurement_variance_m2: 0.0009 # 单轴视觉测量方差 m²，对应标准差 3 cm
+  normal_alpha: 0.25              # 单位法线 EMA 新观测权重
+  camera_delay_ms: 0              # 图像时间戳比实际曝光晚的额外毫秒数，不含后续检测耗时
+
 # 五次多项式轨迹规划。离线试用初值，实机上限待电控确认。
 # XY 限制水平向量的模长，Z 限制垂直分量的绝对值。
 planning:

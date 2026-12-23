@@ -9,6 +9,7 @@
 #include <exception>
 #include <thread>
 #include "tasks/planning/trajectory.hpp"
+#include "tasks/tracking/tracker.hpp"
 #include "tools/vision_types.hpp"
 #include <optional>
 #include <string>
@@ -68,6 +69,7 @@ class VisualDebug {
     unsigned gaps{};
   };
   void publish(const io::FlightState &state, const std::optional<planning::Trajectory> &plan,
+               const std::optional<tracking::Target> &target,
                std::optional<TrackPoint> track = std::nullopt);
 
  private:
@@ -80,10 +82,11 @@ class VisualDebug {
     std::optional<Eigen::Quaterniond> attitude;
     std::optional<planning::Trajectory> trajectory;
     std::optional<TrackPoint> track;
+    std::optional<tracking::Target> target;
   };
 
   void run();
-  void publish_frame(Frame &frame, const std::optional<TrackPoint> &track);
+  void publish_frame(Frame &frame, const Scene &snapshot);
   Telemetry telemetry_;
   io::CameraCalibration cal_;
   double standoff_;

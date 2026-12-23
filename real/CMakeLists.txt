@@ -31,9 +31,13 @@ endif()
 # ---------------------------------------------------------------------------
 # Core non-ROS modules. Include root is real/ so headers use "tasks/...".
 # ---------------------------------------------------------------------------
+add_library(rm_tracking STATIC tasks/tracking/tracker.cpp)
+target_include_directories(rm_tracking PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(rm_tracking PUBLIC Eigen3::Eigen yaml-cpp)
+
 add_library(rm_planning STATIC tasks/planning/trajectory.cpp tasks/planning/planner.cpp)
 target_include_directories(rm_planning PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(rm_planning PUBLIC Eigen3::Eigen yaml-cpp)
+target_link_libraries(rm_planning PUBLIC Eigen3::Eigen yaml-cpp rm_tracking)
 
 # 相机内参离线标定，不依赖串口或桌面环境。
 add_executable(calibrate_camera calibration/calibrate_camera.cpp)
@@ -114,7 +118,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   install(TARGETS capture camera_test aruco_test serial_test RUNTIME DESTINATION bin)
 endif()
 
-install(TARGETS calibrate_camera rm_planning rm_calibration rm_armor rm_aruco rm_strike
+install(TARGETS calibrate_camera rm_planning rm_tracking rm_calibration rm_armor rm_aruco rm_strike
   RUNTIME DESTINATION bin
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib)

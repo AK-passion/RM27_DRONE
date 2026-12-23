@@ -3,6 +3,7 @@
 #include "io/serial/serial.hpp"
 #include "tasks/aruco/marker.hpp"
 #include "tasks/planning/planner.hpp"
+#include "tasks/tracking/tracker.hpp"
 #include "tools/config.hpp"
 #include "tools/exiter.hpp"
 #include "tools/logger.hpp"
@@ -25,6 +26,7 @@ try {
   tools::Exiter exiter;
   cv::setNumThreads(2);
   aruco::Detector detector(config);
+  tracking::Tracker tracker(config);
   planning::Planner planner(config);
   io::Camera camera(config["camera"], io::Camera::Output::Gray);
 #ifdef RM_DRONE_LINUX_UART
@@ -33,6 +35,7 @@ try {
   tools::VisualDebug::TrackPoint track;
   io::FlightState previous;
   const auto integrate = [&](const io::FlightState &sample) {
+    tracker.push(sample);
     if (previous.valid) {
       const auto ns = sample.sample_timestamp_ns - previous.sample_timestamp_ns;
       if (ns > 100000000) {
@@ -70,24 +73,25 @@ try {
   auto tick = Clock::now();
   try {
     while (!exiter.exit()) {
-      const auto target = observations.latest();
+      const auto observation = observations.latest();
 #ifdef RM_DRONE_LINUX_UART
       const auto state = serial.state(integrate);
 #else
       io::FlightState state;  // 无串口平台仅按静止、水平朝北预览
-      state.received = target.captured;
+      state.received = observation.captured;
       state.valid = true;
 #endif
       const auto now = Clock::now();
+      const auto target = tracker.update(observation, state, now);
       planner.update(target, state, now, tick);
       const auto reference = planner.sample(now);
 #ifdef RM_DRONE_LINUX_UART
       serial.send_reference(reference);
-      debug.publish(state, planner.trajectory(), track);
+      debug.publish(state, planner.trajectory(), target, track);
 #else
       const auto r = reference.value_or(planning::MotionReference{});
       tools::log(std::cout, "[REF only]", tools::motion_fields(r.vx, r.vy, r.z, r.yaw));
-      debug.publish(state, planner.trajectory());
+      debug.publish(state, planner.trajectory(), target);
 #endif
 
       // 50 Hz 采样发送，超时不追发。10 Hz 重规划由 Planner 管理。

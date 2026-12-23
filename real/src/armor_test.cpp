@@ -4,6 +4,7 @@
 #include "tasks/armor/detector.hpp"
 #include "tasks/armor/solver.hpp"
 #include "tasks/planning/planner.hpp"
+#include "tasks/tracking/tracker.hpp"
 #include "tools/config.hpp"
 #include "tools/exiter.hpp"
 #include "tools/logger.hpp"
@@ -27,6 +28,7 @@ try {
   cv::setNumThreads(2);
   armor::Detector detector(config);
   armor::Solver solver(config);
+  tracking::Tracker tracker(config);
   planning::Planner planner(config);
   io::Camera camera(config["camera"], io::Camera::Output::Bgr);
 #ifdef RM_DRONE_LINUX_UART
@@ -59,15 +61,16 @@ try {
   auto tick = Clock::now();
   try {
     while (!exiter.exit()) {
-      const auto target = observations.latest();
+      const auto observation = observations.latest();
 #ifdef RM_DRONE_LINUX_UART
-      const auto state = serial.state();
+      const auto state = serial.state([&](const io::FlightState &s) { tracker.push(s); });
 #else
       io::FlightState state;  // 无串口平台仅按静止、水平朝北预览
-      state.received = target.captured;
+      state.received = observation.captured;
       state.valid = true;
 #endif
       const auto now = Clock::now();
+      const auto target = tracker.update(observation, state, now);
       planner.update(target, state, now, tick);
       const auto reference = planner.sample(now);
 #ifdef RM_DRONE_LINUX_UART
@@ -76,7 +79,7 @@ try {
       const auto r = reference.value_or(planning::MotionReference{});
       tools::log(std::cout, "[REF only]", tools::motion_fields(r.vx, r.vy, r.z, r.yaw));
 #endif
-      debug.publish(state, planner.trajectory());
+      debug.publish(state, planner.trajectory(), target);
 
       // 50 Hz 采样发送，超时不追发。10 Hz 重规划由 Planner 管理。
       tick += 20ms;

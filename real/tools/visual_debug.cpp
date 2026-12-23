@@ -129,6 +129,7 @@ void VisualDebug::publish(cv::Mat image, vision::Detection detection, double det
 
 void VisualDebug::publish(const io::FlightState &state,
                           const std::optional<planning::Trajectory> &plan,
+                          const std::optional<tracking::Target> &target,
                           std::optional<TrackPoint> track)
 {
   if (!worker_.joinable()) return;
@@ -138,12 +139,15 @@ void VisualDebug::publish(const io::FlightState &state,
     scene.attitude = state.ned_from_frd;
     scene.trajectory = plan;
     scene.track = track;
+    scene.target = target;
   }
   scenes_.push(std::move(scene));
 }
 
-void VisualDebug::publish_frame(Frame &frame, const std::optional<TrackPoint> &track)
+void VisualDebug::publish_frame(Frame &frame, const Scene &snapshot)
 {
+  const auto &track = snapshot.track;
+  const auto &kf = snapshot.target;
   auto &image = frame.image;
   const auto &d = frame.detection;
   const auto &obs = d.observation;
@@ -193,6 +197,11 @@ void VisualDebug::publish_frame(Frame &frame, const std::optional<TrackPoint> &t
   // 首帧声明完整的曲线字段。没有新鲜反馈时 Telemetry 会略过非有限值，避免误报归零。
   const double missing = std::numeric_limits<double>::quiet_NaN();
   telemetry_.publish(image, {{"target_id", double(d.id)}, {"detected", detected ? 1.0 : 0.0},
+    {"kf_valid", kf ? 1.0 : 0.0}, {"kf_gain", kf ? kf->gain : missing},
+    {"kf_age_ms", kf ? kf->age_ms : missing},
+    {"raw_n_m", kf ? kf->raw.x() : missing}, {"kf_n_m", kf ? kf->filtered.x() : missing},
+    {"raw_e_m", kf ? kf->raw.y() : missing}, {"kf_e_m", kf ? kf->filtered.y() : missing},
+    {"raw_d_m", kf ? kf->raw.z() : missing}, {"kf_d_m", kf ? kf->filtered.z() : missing},
     {"home_n_m", track ? -track->ne.x() : missing},
     {"home_e_m", track ? -track->ne.y() : missing},
     {"home_distance_m", track ? track->ne.norm() : missing},
@@ -202,6 +211,7 @@ void VisualDebug::publish_frame(Frame &frame, const std::optional<TrackPoint> &t
 void VisualDebug::run()
 {
   ScenePreview scene;
+  Scene snapshot;
   auto next_preview = Clock::now();
   while (!stop_) {
     auto frame = frames_.pop_for(10ms);
@@ -215,15 +225,16 @@ void VisualDebug::run()
         scene.last_seen = d.observation.captured;
       }
     }
-    if (Clock::now() >= scene.next) {
-      if (auto state = scenes_.pop_for(0ms)) {
-        scene.track = state->track;
-        scene.publish(telemetry_, cal_, state->attitude, state->trajectory, standoff_);
+    if (auto state = scenes_.pop_for(0ms)) {
+      snapshot = std::move(*state);
+      if (Clock::now() >= scene.next) {
+        scene.track = snapshot.track;
+        scene.publish(telemetry_, cal_, snapshot.attitude, snapshot.trajectory, standoff_);
       }
     }
     if (frame && Clock::now() >= next_preview) {
       next_preview = std::max(next_preview + 50ms, Clock::now());
-      publish_frame(*frame, scene.track);
+      publish_frame(*frame, snapshot);
     }
   }
 }

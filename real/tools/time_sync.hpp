@@ -13,10 +13,10 @@
 namespace tools
 {
 
-class ClockAligner
+class TimeSync
 {
 public:
-  explicit ClockAligner(std::size_t window = 31) : window_(window) {}
+  explicit TimeSync(std::size_t window = 31) : window_(window) {}
 
   // `host_received_ns` is the host steady_clock receipt time for the batch;
   // `sensor_ns` is the sample timestamp of the packet used as the batch anchor

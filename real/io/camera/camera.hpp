@@ -25,8 +25,8 @@ class Camera {
     cv::Mat image;
     // 采集时刻：Linux 上优先取 V4L2 缓冲区的单调时间戳
     // （V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC，与 steady_clock 同为内核 CLOCK_MONOTONIC）；
-    // 驱动未提供单调时间戳或非 Linux 平台时，为 read 返回后的主机
-    // steady_clock::now()。无论来源如何，都可与 steady_clock 直接比较、相减。
+    // 驱动未提供单调时间戳时用 Linux 出队时刻，非 Linux 用 read 返回时刻。
+    // 两种回退均取自 steady_clock，无法精确代表曝光时刻。
     // 字段名 received_at 保持不变，以免破坏既有调用方。
     std::chrono::steady_clock::time_point received_at;
   };

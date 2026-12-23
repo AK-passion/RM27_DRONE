@@ -269,6 +269,7 @@ struct Camera::Impl {
     }
     const Buffer &captured = buffers[buffer.index];
     // QBUF 可能改写 v4l2_buffer，先复制出时间戳和索引。
+    const auto dequeued_at = std::chrono::steady_clock::now();
     const auto kernel_time = buffer.timestamp;
     const bool monotonic =
       (buffer.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
@@ -303,7 +304,7 @@ struct Camera::Impl {
       received_at = std::chrono::steady_clock::time_point(
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(since_epoch));
     } else {
-      received_at = std::chrono::steady_clock::now();
+      received_at = dequeued_at;  // 驱动没有单调时间戳时，至少排除软件解码耗时
     }
     image = std::move(decoded);
     return true;

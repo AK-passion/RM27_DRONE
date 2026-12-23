@@ -2,7 +2,6 @@
 #include "tools/config.hpp"
 #include "tools/math_utils.hpp"
 #include "io/serial/flight_state.hpp"
-#include "tools/vision_types.hpp"
 #include "tools/logger.hpp"
 
 #include <cmath>
@@ -22,11 +21,10 @@ Planner::Planner(const YAML::Node &config)
     throw std::invalid_argument("Invalid standoff_m");
 }
 
-void Planner::update(const vision::Observation &target, const io::FlightState &state, TimePoint now, TimePoint tick)
+void Planner::update(const std::optional<tracking::Target> &target, const io::FlightState &state, TimePoint now, TimePoint tick)
 {
-  // 每次发送前检查，不能等到下一个规划周期。当前只比较时间窗，不做姿态插值。
-  if (!target.valid() || !state.fresh(now) || now - target.captured > 150ms ||
-      std::chrono::abs(target.captured - state.received) > 100ms) {
+  // Tracker 每轮检查图像与反馈时效，失效时立即撤销原计划。
+  if (!target || !state.fresh(now)) {
     reset();
     return;
   }
@@ -45,10 +43,9 @@ void Planner::update(const vision::Observation &target, const io::FlightState &s
   }
 
   // 每段以当前机体为原点、轴向与 NED 一致。机头朝目标中心，停在板面外法线上。
-  const auto &pose = *target.body_from_target;
-  const Eigen::Vector3d center = state.ned_from_frd * pose.translation();
+  const auto &center = target->center;
   MotionState goal;
-  goal.position = center + standoff_ * (state.ned_from_frd * pose.linear().col(2));
+  goal.position = center + standoff_ * target->normal;
   goal.yaw = center.head<2>().norm() > 1e-4 ? std::atan2(center.y(), center.x()) : state.yaw;
 
   const auto begin = Clock::now();
@@ -56,7 +53,8 @@ void Planner::update(const vision::Observation &target, const io::FlightState &s
   const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
   started_ = now;
   next_plan_ = tick + 100ms;
-  origin_z_ = state.z;
+  // 相对目标已补偿到 now，绝对 z 的原点也要对齐到同一时刻。
+  origin_z_ = state.z + state.velocity.z() * target->feedback_age_s;
   tools::log(std::cout, "[PLAN] ok=", valid(), " plan_ms=", std::fixed, std::setprecision(3), ms,
     " goal_NED_m=(", goal.position.transpose(), ")", " start=", resume ? "reference" : "feedback");
 }
