@@ -145,50 +145,6 @@ class RxDecoder {
   std::size_t used_ = 0;
 };
 
-namespace protocol_detail {
-
-inline std::int16_t quantize(float value, float scale)
-{
-  if (!std::isfinite(value)) return 0;
-  const double scaled = std::round(static_cast<double>(value) * scale);
-  if (scaled <= static_cast<double>(std::numeric_limits<std::int16_t>::min()))
-    return std::numeric_limits<std::int16_t>::min();
-  if (scaled >= static_cast<double>(std::numeric_limits<std::int16_t>::max()))
-    return std::numeric_limits<std::int16_t>::max();
-  return static_cast<std::int16_t>(scaled);
-}
-
-inline void write_le(std::vector<std::uint8_t> &out, std::uint64_t value, std::size_t bytes)
-{
-  for (std::size_t i = 0; i < bytes; ++i) {
-    out.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xffu));
-  }
-}
-
-}  // namespace protocol_detail
-
-// Loopback and diagnostics only. Non-finite values become zero.
-inline std::vector<std::uint8_t> encode_rx_frame(const RxPacket &packet)
-{
-  using namespace protocol_detail;
-  std::vector<std::uint8_t> frame;
-  frame.reserve(kRxFrameSize);
-  frame.push_back(kPacketHeader[0]);
-  frame.push_back(kPacketHeader[1]);
-  write_le(frame, static_cast<std::uint64_t>(packet.sample_timestamp_ns), 8);
-  for (float component : packet.velocity_ned_m_s) {
-    write_le(frame, static_cast<std::uint16_t>(quantize(component, kVelocityScale)), 2);
-  }
-  write_le(frame, static_cast<std::uint16_t>(quantize(packet.position_z_ned_m, kPositionScale)), 2);
-  for (float component : packet.ned_from_body_wxyz) {
-    write_le(frame, static_cast<std::uint16_t>(quantize(component, kQuaternionScale)), 2);
-  }
-  frame.push_back(packet.px4_flags);
-  const auto crc = tools::crc16(frame.data(), frame.size());
-  write_le(frame, crc, 2);
-  return frame;
-}
-
 // Local NED setpoints in m/s, m and radians.
 struct TxPacket {
   float vx{};

@@ -8,7 +8,6 @@
 
 #include <array>
 #include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -51,7 +50,6 @@ class Serial {
   FlightStateBatch read_state();
   // 非阻塞取一批反馈。暂无数据时返回空，串口故障仍抛出异常。
   std::optional<FlightStateBatch> try_read_state();
-  FlightStateBatch read_state_for(std::chrono::milliseconds timeout);
   // 主循环单消费者接口。与 read_state 系列共用队列，不应交替读取。
   // 可选回调在调用线程按顺序访问每个有效样本，包括同批次中间包。
   FlightState state(const std::function<void(const FlightState &)> &on_sample = {});

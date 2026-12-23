@@ -28,7 +28,7 @@ void Tracker::push(const io::FlightState &sample)
   const auto ns = sample.sample_timestamp_ns - previous_.sample_timestamp_ns;
   if (ns <= 0) return;
   if (previous_.valid && ns <= 100000000) {
-    displacement_ += (previous_.velocity + sample.velocity) * (0.5e-9 * ns);
+    displacement_ += sample.displacement_from(previous_);
   } else {
     history_.clear();
     displacement_.setZero();

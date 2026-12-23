@@ -186,14 +186,6 @@ std::optional<Serial::FlightStateBatch> Serial::try_read_state()
   return pending_batches_.pop_for(std::chrono::milliseconds(0));
 }
 
-Serial::FlightStateBatch Serial::read_state_for(std::chrono::milliseconds timeout)
-{
-  if (mode_ != ReceiveMode::state) throw std::logic_error("State read requires decoded mode");
-  auto batch = pending_batches_.pop_for(timeout);
-  if (!batch) throw std::runtime_error("No valid state packet before timeout");
-  return std::move(*batch);
-}
-
 void Serial::send_reference(const std::optional<planning::MotionReference> &reference)
 {
   TxPacket packet;  // 默认 Alive=1、Control=0，无效参考不会沿用旧指令

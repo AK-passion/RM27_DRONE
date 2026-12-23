@@ -39,14 +39,6 @@ public:
     return sensor_ns + medianOffset();
   }
 
-  // Converts a sensor timestamp only when the mapped value would advance past
-  // `last_host_ns`; otherwise returns 0 so the caller can drop the sample.
-  std::int64_t toHostAfter(std::int64_t sensor_ns, std::int64_t last_host_ns) const
-  {
-    const auto mapped = toHost(sensor_ns);
-    return mapped > last_host_ns ? mapped : 0;
-  }
-
 private:
   std::int64_t medianOffset() const
   {

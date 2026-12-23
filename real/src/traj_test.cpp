@@ -41,7 +41,7 @@ try {
       if (ns > 100000000) {
         ++track.gaps;  // 超过 100 ms 缺失区间不外推
       } else if (ns > 0) {
-        track.ne += (previous.velocity + sample.velocity).head<2>() * (0.5e-9 * ns);
+        track.ne += sample.displacement_from(previous).head<2>();
       }
     }
     previous = sample;

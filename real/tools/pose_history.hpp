@@ -5,7 +5,6 @@
 // odometry at the camera timestamp instead of using the newest pose; this keeps
 // that behavior without ROS/tf.
 #include <algorithm>
-#include <array>
 #include <iterator>
 #include <cmath>
 #include <deque>
@@ -22,11 +21,6 @@ struct OdometrySample
   double stamp_s{-1.0};
   Eigen::Vector3d position{Eigen::Vector3d::Zero()};
   Eigen::Quaterniond orientation{Eigen::Quaterniond::Identity()};       // map <- body
-  Eigen::Vector3d body_linear_velocity{Eigen::Vector3d::Zero()};  // body frame, m/s
-  Eigen::Vector3d body_angular_velocity{Eigen::Vector3d::Zero()}; // body frame, rad/s
-  std::array<double, 3> position_variance{{0.0, 0.0, 0.0}};
-  std::array<double, 3> orientation_variance{{0.0, 0.0, 0.0}};
-  std::array<double, 3> velocity_variance{{0.0, 0.0, 0.0}};
 };
 
 class PoseHistory
@@ -69,14 +63,6 @@ public:
     out.linear() = lower->orientation.normalized().slerp(alpha, upper->orientation.normalized()).toRotationMatrix();
     return out;
   }
-
-  std::optional<OdometrySample> latest() const
-  {
-    if (samples_.empty()) {return std::nullopt;}
-    return samples_.back();
-  }
-
-  bool empty() const {return samples_.empty();}
 
 private:
   static Eigen::Isometry3d toIsometry(const OdometrySample & sample)
