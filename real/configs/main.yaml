@@ -56,32 +56,6 @@ camera:
     - [0.0,  0.9659258263, 0.2588190451, 0.01]
     - [0.0,  0.0,          0.0,          1.0]
 
-# M1 strike: fixed target, local frame, offline velocity/yaw output.
-# The aircraft must already be airborne/hovering; no takeoff or land requests.
-strike:
-  standoff_m: 1.2
-  approach_gain: 1.0
-  approach_speed_m_s: 0.6
-  approach_tolerance_m: 0.12
-  terminal_speed_m_s: 0.6
-  lateral_gain: 1.5
-  max_terminal_speed_m_s: 0.9
-  impact_distance_m: 0.10
-  impact_timeout_s: 2.5
-  egress_distance_m: 0.5
-  egress_speed_m_s: 0.4
-  egress_timeout_s: 3.0
-  target_timeout_s: 0.25
-  target_confirm_frames: 5
-  target_max_age_s: 0.5
-  target_position_gate_m: 0.25
-  target_normal_gate_deg: 20.0
-  target_min_distance_m: 0.2
-  target_max_distance_m: 6.0
-  target_position_alpha: 0.35
-  target_normal_alpha: 0.25
-  target_max_reprojection_error: 3.0
-
 # 视觉检测与墙码观测模块参数，包括模型、筛选阈值和墙码尺寸。
 vision:
   use_traditional: true  # true: 传统 CV，false: YOLO

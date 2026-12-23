@@ -15,7 +15,7 @@ real/
 │   ├── armor/       装甲板检测（传统 CV 或 YOLO）及位姿解算
 │   ├── aruco/       ArUco 识别及相对位姿解算
 │   ├── planning/    滚动规划、五次多项式轨迹生成与采样
-│   └── strike/      独立编译的旧离线模块，未接入跟随程序
+│   └── tracking/    固定标志跟踪、滤波与时间补偿
 ├── tools/           配置、日志、队列、视觉观测与可视化
 ├── calibration/     标定图像采集与离线标定
 ├── configs/         main.yaml 和 calibration.yaml

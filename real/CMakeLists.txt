@@ -68,13 +68,6 @@ if(RM_ENABLE_OPENVINO)
   endif()
 endif()
 
-# Offline target tracking and guidance. No serial I/O.
-add_library(rm_strike STATIC
-  tasks/strike/target_tracker.cpp
-  tasks/strike/strike.cpp)
-target_include_directories(rm_strike PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(rm_strike PUBLIC rm_armor yaml-cpp)
-
 add_library(rm_visual_debug STATIC tools/visual_debug.cpp)
 target_link_libraries(rm_visual_debug PUBLIC rm_telemetry rm_planning Threads::Threads)
 
@@ -118,7 +111,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   install(TARGETS capture camera_test aruco_test serial_test RUNTIME DESTINATION bin)
 endif()
 
-install(TARGETS calibrate_camera rm_planning rm_tracking rm_calibration rm_armor rm_aruco rm_strike
+install(TARGETS calibrate_camera rm_planning rm_tracking rm_calibration rm_armor rm_aruco
   RUNTIME DESTINATION bin
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib)

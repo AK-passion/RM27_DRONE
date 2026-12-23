@@ -53,7 +53,7 @@ Foxglove 的 /metrics 中选择 metrics.raw_n_m 与 metrics.kf_n_m 对照同一�
 
 控制循环目标为 50 Hz，每约 100 ms 重规划。图像超过 150 ms、反馈超过 100 ms、两者相差超过 100 ms、丢码、姿态或规划无效时清除 Control。正常退出时尝试发送全部标志清零的末帧。电控须独立处理失联、执行许可和指令失效。清除 Control 本身不保证飞机悬停。
 
-独立识别模块保留。旧终端任务算法只输出离线速度参考，不连接串口。第三方 OpenVINS 源码保留在 `tasks/vio/open_vins`，不参与项目构建。
+独立识别模块保留。第三方 OpenVINS 源码保留在 `tasks/vio/open_vins`，不参与项目构建。
 
 ## 相机时间戳
 
