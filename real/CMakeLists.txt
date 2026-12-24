@@ -37,7 +37,7 @@ target_link_libraries(rm_tracking PUBLIC Eigen3::Eigen yaml-cpp)
 
 add_library(rm_planning STATIC tasks/planning/trajectory.cpp tasks/planning/planner.cpp)
 target_include_directories(rm_planning PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(rm_planning PUBLIC Eigen3::Eigen yaml-cpp rm_tracking)
+target_link_libraries(rm_planning PUBLIC Eigen3::Eigen yaml-cpp)
 
 # 相机内参离线标定，不依赖串口或桌面环境。
 add_executable(calibrate_camera calibration/calibrate_camera.cpp)
@@ -87,7 +87,7 @@ target_link_libraries(traj_test PRIVATE rm_aruco)
 add_executable(armor_test src/armor_test.cpp)
 target_link_libraries(armor_test PRIVATE rm_armor)
 foreach(app traj_test armor_test)
-  target_link_libraries(${app} PRIVATE rm_camera rm_planning rm_visual_debug)
+  target_link_libraries(${app} PRIVATE rm_camera rm_tracking rm_planning rm_visual_debug)
   if(TARGET rm_serial)
     target_link_libraries(${app} PRIVATE rm_serial)
     target_compile_definitions(${app} PRIVATE RM_DRONE_LINUX_UART)

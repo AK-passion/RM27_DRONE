@@ -1,5 +1,4 @@
 #include "tasks/planning/planner.hpp"
-#include "tools/config.hpp"
 #include "tools/math_utils.hpp"
 #include "io/serial/flight_state.hpp"
 #include "tools/logger.hpp"
@@ -7,24 +6,19 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
-#include <stdexcept>
 
 namespace planning {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
 Planner::Planner(const YAML::Node &config)
-  : generator_(loadMotionLimits(config)),
-    standoff_(tools::read<double>(config["traj_test"], "standoff_m"))
+  : generator_(loadMotionLimits(config))
 {
-  if (!std::isfinite(standoff_) || standoff_ <= 0)
-    throw std::invalid_argument("Invalid standoff_m");
 }
 
-void Planner::update(const std::optional<tracking::Target> &target, const io::FlightState &state, TimePoint now, TimePoint tick)
+void Planner::update(const MotionState &goal, const io::FlightState &state, TimePoint now, TimePoint tick)
 {
-  // Tracker 每轮检查图像与反馈时效，失效时立即撤销原计划。
-  if (!target || !state.fresh(now)) {
+  if (!state.fresh(now)) {
     reset();
     return;
   }
@@ -42,21 +36,15 @@ void Planner::update(const std::optional<tracking::Target> &target, const io::Fl
     start.yaw_rate = state.yaw_rate;
   }
 
-  // 每段以当前机体为原点、轴向与 NED 一致。机头朝目标中心，停在板面外法线上。
-  const auto &center = target->center;
-  MotionState goal;
-  goal.position = center + standoff_ * target->normal;
-  goal.yaw = center.head<2>().norm() > 1e-4 ? std::atan2(center.y(), center.x()) : state.yaw;
-
   const auto begin = Clock::now();
   trajectory_ = generator_.plan(start, goal);  // 失败时直接清空，不回退到旧轨迹
   const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
   started_ = now;
   next_plan_ = tick + 100ms;
-  // 相对目标已补偿到 now，绝对 z 的原点也要对齐到同一时刻。
-  origin_z_ = state.z + state.velocity.z() * target->feedback_age_s;
+  origin_z_ = state.z;
   tools::log(std::cout, "[PLAN] ok=", valid(), " plan_ms=", std::fixed, std::setprecision(3), ms,
-    " goal_NED_m=(", goal.position.transpose(), ")", " start=", resume ? "reference" : "feedback");
+    " goal_NED_m=(", goal.position.transpose(), ") goal_v_NED_m_s=(", goal.velocity.transpose(), ")",
+    " start=", resume ? "reference" : "feedback");
 }
 
 std::optional<MotionReference> Planner::sample(TimePoint now)

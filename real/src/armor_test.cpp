@@ -13,8 +13,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <iostream>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
@@ -29,13 +31,16 @@ try {
   armor::Detector detector(config);
   armor::Solver solver(config);
   tracking::Tracker tracker(config);
+  const double standoff = tools::read<double>(config["traj_test"], "standoff_m");
+  if (!std::isfinite(standoff) || standoff <= 0)
+    throw std::invalid_argument("Invalid standoff_m");
   planning::Planner planner(config);
   io::Camera camera(config["camera"], io::Camera::Output::Bgr);
 #ifdef RM_DRONE_LINUX_UART
   io::Serial serial(config["serial"]);
   tools::log(std::cerr, "UART: automatic tracking enabled");
 #endif
-  tools::VisualDebug debug(config, "armor_test", solver.calibration(), planner.standoff());
+  tools::VisualDebug debug(config, "armor_test", solver.calibration(), standoff);
 
   // 视觉线程只提交观测。无效帧也要入队，避免丢失目标后继续执行旧轨迹。
   vision::ObservationQueue observations;
@@ -71,7 +76,20 @@ try {
 #endif
       const auto now = Clock::now();
       const auto target = tracker.update(observation, state, now);
-      planner.update(target, state, now, tick);
+      if (target) {
+        // 沿装甲板外法线偏移 standoff 米，终点速度为零，机头朝向标志中心。
+        planning::MotionState goal;
+        goal.position = target->center + standoff * target->normal;
+        goal.velocity.setZero();
+        goal.yaw = target->center.head<2>().norm() > 1e-4
+          ? std::atan2(target->center.y(), target->center.x()) : state.yaw;
+
+        auto aligned = state;
+        aligned.z += state.velocity.z() * target->feedback_age_s;
+        planner.update(goal, aligned, now, tick);
+      } else {
+        planner.reset();
+      }
       const auto reference = planner.sample(now);
 #ifdef RM_DRONE_LINUX_UART
       serial.send_reference(reference);
