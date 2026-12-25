@@ -99,6 +99,8 @@ try {
         auto aligned = state;
         aligned.z += state.velocity.z() * target->feedback_age_s;
         planner.update(goal, aligned, now, tick);
+      } else if (tracker.status() == tracking::TrackingState::TEMP_LOST) {
+        planner.hold(state, now);
       } else {
         planner.reset();
       }

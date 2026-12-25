@@ -19,15 +19,20 @@ struct Target {
   double feedback_age_s{};  // 控制时刻与最新飞控采样时刻之间的预测时长
 };
 
+enum class TrackingState { LOST, TRACKING, TEMP_LOST };
+
 // 固定机库标志。由控制线程依次交入每包飞控反馈和最新图像观测。
 class Tracker {
  public:
   explicit Tracker(const YAML::Node &config);
+  TrackingState status() const { return status_; }
   void push(const io::FlightState &sample);
   std::optional<Target> update(const vision::Observation &obs, const io::FlightState &state,
                                std::chrono::steady_clock::time_point now);
 
  private:
+  void clear_target();
+  TrackingState status_{TrackingState::LOST};
   tools::TimeSync clock_;
   rm_drone::PoseHistory history_;
   io::FlightState previous_;

@@ -22,6 +22,12 @@ Tracker::Tracker(const YAML::Node &config)
     throw std::invalid_argument("Invalid tracking noise, normal_alpha or camera_delay_ms");
 }
 
+void Tracker::clear_target()
+{
+  estimate_.reset();
+  status_ = TrackingState::LOST;
+}
+
 void Tracker::push(const io::FlightState &sample)
 {
   // 缓存按飞控时钟排序，避免时钟偏移估计抖动改变相邻样本的积分步长。
@@ -32,7 +38,7 @@ void Tracker::push(const io::FlightState &sample)
   } else {
     history_.clear();
     displacement_.setZero();
-    estimate_.reset();
+    clear_target();
   }
   previous_ = sample;
   rm_drone::OdometrySample pose;
@@ -46,7 +52,7 @@ std::optional<Target> Tracker::update(const vision::Observation &obs,
                                      const io::FlightState &state, std::chrono::steady_clock::time_point now)
 {
   const auto reject = [&]() -> std::optional<Target> {
-    estimate_.reset();
+    clear_target();
     return std::nullopt;
   };
   // 每轮只取最后一个新包校时，同批串口包共用收包时间。
@@ -56,7 +62,7 @@ std::optional<Target> Tracker::update(const vision::Observation &obs,
       previous_.received.time_since_epoch()).count(), anchor_ns_);
   }
   const auto image = obs.captured - camera_delay_;
-  if (!obs.valid() || !state.fresh(now) || obs.captured > now || now - image > 150ms ||
+  if (!state.fresh(now) || obs.captured > now || now - image > 150ms ||
       std::chrono::abs(obs.captured - state.received) > 100ms ||
       std::chrono::abs(image - state.received) > 100ms || image < last_image_)
     return reject();
@@ -70,6 +76,17 @@ std::optional<Target> Tracker::update(const vision::Observation &obs,
     lag = std::chrono::duration<double>(now - mapped).count();
     if (lag < -0.02 || lag > 0.1) return reject();
   }
+
+  // 仅视觉漏检可保留 KF。沿用原有 150 ms 连续性窗口，重复读帧不续期。
+  // 不向规划器输出旧目标，恢复后用累计位移和完整时间间隔更新 KF。
+  constexpr auto continuity = 150ms;
+  if (!obs.valid()) {
+    if (!estimate_ || now - last_image_ > continuity) return reject();
+    status_ = TrackingState::TEMP_LOST;
+    return std::nullopt;
+  }
+  if (status_ == TrackingState::TEMP_LOST && now - last_image_ > continuity)
+    clear_target();
 
   // 同一帧只更新一次 KF。重复采样时仅把图像时刻的结果预测到当前时刻。
   if (!estimate_ || image != last_image_) {
@@ -90,7 +107,7 @@ std::optional<Target> Tracker::update(const vision::Observation &obs,
     if (!z.allFinite() || !normal.allFinite() || normal.norm() < 0.5) return reject();
 
     const double dt = std::chrono::duration<double>(image - last_image_).count();
-    if (!estimate_ || dt > 0.15) {
+    if (!estimate_ || image - last_image_ > continuity) {
       estimate_ = Target{z, z, z, normal.normalized(), 0, 1};
       variance_ = measurement_noise_;
     } else {
@@ -115,6 +132,7 @@ std::optional<Target> Tracker::update(const vision::Observation &obs,
   result.feedback_age_s = std::max(0.0, lag);
   result.center = result.filtered - (displacement_ - at_image_) - state.velocity * result.feedback_age_s;
   if (!result.center.allFinite()) return reject();
+  status_ = TrackingState::TRACKING;
   return result;
 }
 
