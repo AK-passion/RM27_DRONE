@@ -6,9 +6,9 @@ namespace io { struct FlightState; }
 
 namespace planning {
 
-// 水平速度、绝对下坐标和航向均在 NED 中，使用 SI 单位。
+// 水平速度、绝对下坐标、航向及航向角速度均在 NED 中，使用 SI 单位。
 struct MotionReference {
-  double vx, vy, z, yaw;
+  double vx, vy, z, yaw, yaw_rate;
 };
 
 // 滚动规划。主循环持有实例，调用方负责调度和串口发送。

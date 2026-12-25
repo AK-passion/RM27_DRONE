@@ -21,9 +21,9 @@ inline constexpr std::array<std::uint8_t, 2> kPacketHeader{'A', 'K'};
 // 16..17 NED z (mm), 18..25 FRD to NED quaternion (wxyz x 10000),
 // 26 px4_flags, 27..28 CRC over bytes 0..26.
 // TX: 0..1 AK, 2..5 NED vx/vy (mm/s), 6..7 NED z (mm), 8..9 yaw (rad x 10000),
-// 10 orgpi_flags, 11..12 CRC over bytes 0..10. All scaled fields are int16.
+// 10..11 omega (rad/s x 10000), 12 orgpi_flags, 13..14 CRC over bytes 0..12. All scaled fields are int16.
 inline constexpr std::size_t kRxFrameSize = 29;
-inline constexpr std::size_t kTxFrameSize = 13;
+inline constexpr std::size_t kTxFrameSize = 15;
 inline constexpr float kVelocityScale = 1000.0f;
 inline constexpr float kPositionScale = 1000.0f;
 inline constexpr float kQuaternionScale = 10000.0f;
@@ -151,6 +151,7 @@ struct TxPacket {
   float vy{};
   float z{};
   float yaw{};
+  float omega{};  // NED heading derivative (rad/s), positive clockwise from above.
   std::uint8_t orgpi_flags{kAlive};
 };
 
@@ -176,6 +177,7 @@ inline std::array<std::uint8_t, kTxFrameSize> encode_tx_frame(const TxPacket &pa
   put_target(packet.vy, kVelocityScale);
   put_target(packet.z, kPositionScale);
   put_target(packet.yaw, kYawScale);
+  put_target(packet.omega, kYawScale);
   frame[offset++] = packet.orgpi_flags & (kAlive | kControl);
   put_u16(tools::crc16(frame.data(), offset));
   return frame;

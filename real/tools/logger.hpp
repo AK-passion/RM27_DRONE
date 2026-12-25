@@ -39,11 +39,12 @@ inline void log(std::ostream &out, const Args &...args)
 }
 
 // 串口发送值和无串口预览值使用同样的单位和精度。
-inline std::string motion_fields(double vx, double vy, double z, double yaw)
+inline std::string motion_fields(double vx, double vy, double z, double yaw, double omega)
 {
   std::ostringstream line;
   line << std::fixed << std::setprecision(4)
-       << " vx=" << vx << " vy=" << vy << " m/s z=" << z << " m yaw=" << yaw << " rad";
+       << " vx=" << vx << " vy=" << vy << " m/s z=" << z << " m yaw=" << yaw << " rad"
+       << " omega=" << omega << " rad/s";
   return line.str();
 }
 }  // namespace tools

@@ -52,11 +52,11 @@ std::optional<MotionReference> Planner::sample(TimePoint now)
   if (!valid()) return std::nullopt;
   const auto s = trajectory_->sample(std::chrono::duration<double>(now - started_).count());
   const double z = origin_z_ + s.position.z();
-  // 绝对 NED z 必须能表示为有符号 16 位毫米数。
-  if (!(z >= -32.768 && z <= 32.767)) {
+  // 绝对 NED z 和航向角速度必须能按协议编码为 int16。
+  if (!(z >= -32.768 && z <= 32.767) || !(s.yaw_rate >= -3.2768 && s.yaw_rate <= 3.2767)) {
     reset();
     return std::nullopt;
   }
-  return MotionReference{s.velocity.x(), s.velocity.y(), z, std::remainder(s.yaw, rm_drone::kTwoPi)};
+  return MotionReference{s.velocity.x(), s.velocity.y(), z, std::remainder(s.yaw, rm_drone::kTwoPi), s.yaw_rate};
 }
 }  // namespace planning

@@ -1,6 +1,6 @@
 debug: false  # true：启动 Foxglove；false：不启动服务、不编码调试图像
 
-# traj_test 使用固定 AK 协议，接收 29 字节状态，发送 13 字节目标。
+# traj_test 使用固定 AK 协议，接收 29 字节状态，发送 15 字节目标。
 serial:
   device: "/dev/ttyS7"
   baud: 115200

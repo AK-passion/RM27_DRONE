@@ -56,7 +56,7 @@ Foxglove 的 /metrics 中选择 metrics.raw_n_m 与 metrics.kf_n_m 对照同一�
 ./real/build/traj_test
 ```
 
-默认发送全零运动目标、Alive=1、Control=0。目标、反馈和轨迹均有效时自动发送运动指令，无需额外参数。串口使用 115200 8N1，小端序，AK 帧头，CRC16 覆盖除末两字节外的全部字节。接收 29 字节，包含飞控采样时间 ns、NED 速度、z、FRD 到 NED 四元数 wxyz 和 px4_flags。发送 13 字节，包含 NED vx、vy、绝对 z、yaw 及 orgpi_flags。速度和位置比例 1000，航向及四元数比例 10000。
+默认发送全零运动目标、Alive=1、Control=0。目标、反馈和轨迹均有效时自动发送运动指令，无需额外参数。串口使用 115200 8N1，小端序，AK 帧头，CRC16 覆盖除末两字节外的全部字节。接收 29 字节，包含飞控采样时间 ns、NED 速度、z、FRD 到 NED 四元数 wxyz 和 px4_flags。发送 15 字节，包含 NED vx、vy、绝对 z、yaw、omega 及 orgpi_flags。速度和位置比例 1000，航向、航向角速度及四元数比例 10000。详见 [AK 下行控制帧](io/serial/AK_TX.md)。
 
 控制循环目标为 50 Hz，每约 100 ms 重规划。图像超过 150 ms、反馈超过 100 ms、两者相差超过 100 ms、丢码、姿态或规划无效时清除 Control。正常退出时尝试发送全部标志清零的末帧。电控须独立处理失联、执行许可和指令失效。清除 Control 本身不保证飞机悬停。
 

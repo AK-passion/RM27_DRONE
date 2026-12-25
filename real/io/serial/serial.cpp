@@ -194,6 +194,7 @@ void Serial::send_reference(const std::optional<planning::MotionReference> &refe
     packet.vy = static_cast<float>(reference->vy);
     packet.z = static_cast<float>(reference->z);
     packet.yaw = static_cast<float>(reference->yaw);
+    packet.omega = static_cast<float>(reference->yaw_rate);
     packet.orgpi_flags |= kControl;
   }
   send_logged(packet);
@@ -201,7 +202,9 @@ void Serial::send_reference(const std::optional<planning::MotionReference> &refe
 
 void Serial::send_shutdown()
 {
-  send_logged(TxPacket{0, 0, 0, 0, 0});
+  TxPacket packet{};
+  packet.orgpi_flags = 0;
+  send_logged(packet);
 }
 
 void Serial::send_logged(const TxPacket &packet)
@@ -209,7 +212,7 @@ void Serial::send_logged(const TxPacket &packet)
   send(packet);
   tools::log(std::cout, "[TX] Alive=", bool(packet.orgpi_flags & kAlive),
     " Control=", bool(packet.orgpi_flags & kControl),
-    tools::motion_fields(packet.vx, packet.vy, packet.z, packet.yaw));
+    tools::motion_fields(packet.vx, packet.vy, packet.z, packet.yaw, packet.omega));
 }
 
 void Serial::send(const TxPacket &packet)

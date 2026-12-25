@@ -108,7 +108,7 @@ try {
       debug.publish(state, planner.trajectory(), target, track);
 #else
       const auto r = reference.value_or(planning::MotionReference{});
-      tools::log(std::cout, "[REF only]", tools::motion_fields(r.vx, r.vy, r.z, r.yaw));
+      tools::log(std::cout, "[REF only]", tools::motion_fields(r.vx, r.vy, r.z, r.yaw, r.yaw_rate));
       debug.publish(state, planner.trajectory(), target);
 #endif
 
